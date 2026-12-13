@@ -22,17 +22,70 @@ STOP_WORDS = {
     "has", "have", "had", "be", "been",
     "from", "with", "by", "as", "it",
     "their", "them", "this", "that",
-    "every", "of", "me", "status"
+    "every", "status"
+}
+
+
+# Common abbreviations and equivalent terminology.
+QUERY_SYNONYMS = {
+    "mfa": {
+        "multi", "factor", "authentication",
+        "multifactor", "two", "factor"
+    },
+    "2fa": {
+        "multi", "factor", "authentication",
+        "two", "factor"
+    },
+    "sso": {
+        "single", "sign", "on", "authentication"
+    },
+    "vpn": {
+        "virtual", "private", "network"
+    },
+    "wifi": {
+        "wi", "fi", "wireless", "network"
+    },
+    "hr": {
+        "human", "resources"
+    },
+    "it": {
+        "information", "technology"
+    },
+    "wfh": {
+        "work", "from", "home", "remote", "work"
+    }
 }
 
 
 def tokenize(text: str) -> set[str]:
     text = text.lower().replace("_", " ")
+    text = text.replace("-", " ")
 
     return {
-        word for word in re.findall(r"[a-z0-9]+", text)
+        word
+        for word in re.findall(r"[a-z0-9]+", text)
         if word not in STOP_WORDS
     }
+
+
+def expand_query_terms(query: str) -> set[str]:
+    """Expand common abbreviations without removing original query terms."""
+
+    terms = tokenize(query)
+    expanded = set(terms)
+
+    for term in terms:
+        expanded.update(QUERY_SYNONYMS.get(term, set()))
+
+    return expanded
+
+
+def expand_query_text(query: str) -> str:
+    """Create an expanded query for semantic embedding search."""
+
+    terms = expand_query_terms(query)
+
+    return query + " " + " ".join(sorted(terms))
 
 
 def parse_structured_chunk(text: str) -> dict | None:
@@ -61,6 +114,13 @@ def parse_structured_chunk(text: str) -> dict | None:
         values = [value.strip() for value in line.split("|")]
 
         if len(values) != len(headers):
+            continue
+
+        # Ignore Markdown separator rows.
+        if all(
+            re.fullmatch(r":?-{2,}:?", value or "")
+            for value in values
+        ):
             continue
 
         rows.append(dict(zip(headers, values)))
@@ -94,7 +154,10 @@ def is_ticket_query(query: str) -> bool:
         "low priority"
     ]
 
-    return any(term in query_lower for term in ticket_terms)
+    return (
+        bool(re.search(r"\bT-\d+\b", query, re.IGNORECASE))
+        or any(term in query_lower for term in ticket_terms)
+    )
 
 
 def filter_ticket_records(
@@ -105,7 +168,6 @@ def filter_ticket_records(
 
     query_lower = query.lower()
 
-    # 1. Exact ticket ID search.
     ticket_ids = re.findall(
         r"\bT-\d+\b",
         query,
@@ -120,26 +182,32 @@ def filter_ticket_records(
             if row.get("ticket_id", "").upper() in wanted
         ]
 
-    # 2. Return every ticket when the user asks for all ticket statuses.
     asks_for_all = any(
         word in query_lower
         for word in ["each", "all", "every"]
     )
 
-    asks_for_ticket_status = (
-        "status" in query_lower
-        and (
-            "ticket" in query_lower
-            or "ticket_id" in query_lower
-            or "ticket id" in query_lower
-        )
-    )
+    if asks_for_all:
+        if "open" in query_lower:
+            return [
+                row for row in rows
+                if row.get("status", "").strip().lower() == "open"
+            ]
 
-    if asks_for_all and asks_for_ticket_status:
+        if "resolved" in query_lower:
+            return [
+                row for row in rows
+                if row.get("status", "").strip().lower() == "resolved"
+            ]
+
+        if "closed" in query_lower:
+            return [
+                row for row in rows
+                if row.get("status", "").strip().lower() == "closed"
+            ]
+
         return rows
 
-    # 3. Exact status filtering.
-    # Only inspect the status column, never issue/resolution text.
     status_values = {
         "pending approval": "pending approval",
         "in progress": "in progress",
@@ -149,13 +217,15 @@ def filter_ticket_records(
     }
 
     for phrase, value in status_values.items():
-        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
+        if re.search(
+            r"\b" + re.escape(phrase) + r"\b",
+            query_lower
+        ):
             return [
                 row for row in rows
                 if row.get("status", "").strip().lower() == value
             ]
 
-    # 4. Exact priority filtering.
     priority_values = {
         "critical": "critical",
         "high priority": "high",
@@ -164,13 +234,15 @@ def filter_ticket_records(
     }
 
     for phrase, value in priority_values.items():
-        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
+        if re.search(
+            r"\b" + re.escape(phrase) + r"\b",
+            query_lower
+        ):
             return [
                 row for row in rows
                 if row.get("priority", "").strip().lower() == value
             ]
 
-    # 5. General issue/category matching.
     query_terms = tokenize(query)
 
     if not query_terms:
@@ -179,7 +251,6 @@ def filter_ticket_records(
     scored_rows = []
 
     for row in rows:
-        # Search meaningful record values, not column names.
         row_text = " ".join(row.values()).lower()
         row_terms = tokenize(row_text)
 
@@ -232,7 +303,7 @@ def retrieve_relevant_chunks(
             ]
         )
 
-    # Retrieve indexed document chunks.
+    # Load indexed chunks.
     documents = []
     offset = None
 
@@ -265,7 +336,7 @@ def retrieve_relevant_chunks(
     if not documents:
         return []
 
-    # Ticket-specific retrieval.
+    # Dedicated structured ticket retrieval.
     if is_ticket_query(query):
 
         structured_results = []
@@ -304,7 +375,10 @@ def retrieve_relevant_chunks(
 
             result_text = "\n".join(
                 [header_line] + [
-                    " | ".join(row.get(header, "") for header in headers)
+                    " | ".join(
+                        row.get(header, "")
+                        for header in headers
+                    )
                     for row in matched_rows
                 ]
             )
@@ -319,12 +393,12 @@ def retrieve_relevant_chunks(
                 "matched_records": len(matched_rows)
             })
 
-        # Important: never fall back to unrelated PDFs for a
-        # recognised ticket query.
         return structured_results[:top_k]
 
-    # General semantic and lexical retrieval.
-    query_embedding = generate_embeddings([query])[0]
+    # Expanded semantic query.
+    expanded_query = expand_query_text(query)
+
+    query_embedding = generate_embeddings([expanded_query])[0]
 
     if hasattr(query_embedding, "tolist"):
         query_embedding = query_embedding.tolist()
@@ -333,7 +407,7 @@ def retrieve_relevant_chunks(
         collection_name=COLLECTION_NAME,
         query=query_embedding,
         query_filter=search_filter,
-        limit=max(top_k * 5, 20),
+        limit=max(top_k * 5, 30),
         with_payload=True
     )
 
@@ -342,7 +416,8 @@ def retrieve_relevant_chunks(
         for point in vector_response.points
     }
 
-    query_terms = tokenize(query)
+    # Expanded lexical matching.
+    query_terms = expand_query_terms(query)
 
     document_frequency = {}
 
@@ -387,6 +462,8 @@ def retrieve_relevant_chunks(
             + 0.30 * max(0, vector_score)
         )
 
+        # Retain meaningful lexical matches even when
+        # their point is outside the vector candidate set.
         if keyword_score < 0.20 and vector_score < 0.45:
             continue
 

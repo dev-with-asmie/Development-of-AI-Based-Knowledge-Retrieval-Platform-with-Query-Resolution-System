@@ -1,3 +1,4 @@
+
 import uuid
 
 from backend.app.agents.query_understanding_agent import classify_query
@@ -34,8 +35,8 @@ def process_query(
     Coordinate query understanding, clarification, memory, retrieval,
     and response generation.
 
-    Supports new questions, contextual follow-ups, and multi-turn
-    clarification exchanges.
+    Uses contextualized queries for retrieval while preserving the
+    actual user question for structured-field answer generation.
     """
 
     if not isinstance(query, str) or not query.strip():
@@ -55,9 +56,10 @@ def process_query(
     initialize_memory()
 
     pending = None
+    clarification_was_used = clarification_response is not None
 
-    # STEP 1: Resolve a clarification reply or a normal user question.
-    if clarification_response is not None:
+    # STEP 1: Resolve clarification or contextual follow-up.
+    if clarification_was_used:
         if not conversation_id:
             raise ValueError(
                 "A conversation ID is required for a clarification response."
@@ -67,6 +69,7 @@ def process_query(
             raise ValueError("Invalid clarification response.")
 
         clarification_response = clarification_response.strip()
+
         if not clarification_response:
             raise ValueError("Clarification response cannot be empty.")
 
@@ -77,6 +80,7 @@ def process_query(
                 "This clarification session has expired. "
                 "Please submit your original question again."
             )
+
             return {
                 "success": False,
                 "status": "clarification_expired",
@@ -95,14 +99,11 @@ def process_query(
 
         original_query = pending["original_query"]
 
-        # Combine the stored question/context with the user's clarification.
         refined_query = refine_query(
             original_query=original_query,
             clarification_response=clarification_response,
         )
 
-        # Important: classify the complete refined question, not just
-        # the short clarification reply (e.g. "why?").
         classification = classify_query(refined_query)
 
         add_message(
@@ -110,6 +111,8 @@ def process_query(
             "clarification",
             clarification_response,
         )
+
+        response_query = refined_query
 
     else:
         if conversation_id is None:
@@ -135,7 +138,11 @@ def process_query(
             normalized_query,
         )
 
-    # STEP 2: Ask for clarification only when the complete query is unclear.
+        # Preserve the actual user wording for answer-field selection.
+        # Memory context remains available to the retrieval pipeline.
+        response_query = normalized_query
+
+    # STEP 2: Clarification handling.
     if classification.get("requires_clarification", False):
         clarification = generate_clarification(
             query=refined_query,
@@ -153,6 +160,7 @@ def process_query(
                     "This clarification session has expired. "
                     "Please ask your question again."
                 )
+
                 return {
                     "success": False,
                     "status": "clarification_expired",
@@ -208,7 +216,7 @@ def process_query(
             },
         }
 
-    # STEP 3: Retrieve evidence using the complete refined question.
+    # STEP 3: Retrieve using contextualized query.
     retrieval = retrieve_with_agent(
         query=refined_query,
         classification=classification,
@@ -216,14 +224,15 @@ def process_query(
         allowed_filenames=allowed_filenames,
     )
 
-    # STEP 4: Generate an answer from the newly retrieved evidence.
+    # STEP 4: Generate using the actual question.
     response = generate_response(
-        query=refined_query,
+        query=response_query,
         retrieval_result=retrieval,
         generator=response_generator,
     )
 
     answer = response.get("answer")
+
     if answer:
         add_message(
             conversation_id,
@@ -231,8 +240,7 @@ def process_query(
             answer,
         )
 
-    # STEP 5: Clear pending clarification only after the reply has
-    # completed the retrieval/response path.
+    # STEP 5: Complete pending clarification after processing.
     if pending is not None:
         complete_pending_clarification(conversation_id)
 

@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   LayoutDashboard, Files, MessageSquare, Search, Activity,
   Settings, Plus, ArrowUpRight, Database, FileText,
@@ -16,6 +16,7 @@ const navigation = [
   { name: 'Ask Documents', icon: MessageSquare },
   { name: 'Retrieval Explorer', icon: Search },
   { name: 'Evaluation', icon: Activity },
+  { name: 'Analytics', icon: Activity },
 ]
 
 const exampleQuestions = [
@@ -146,6 +147,467 @@ function getBadgeStyle(type, value) {
 // --------------------------------------------------
 // MAIN APPLICATION
 // --------------------------------------------------
+
+function AnalyticsDashboard() {
+  const [days, setDays] = useState('30');
+  const [domain, setDomain] = useState('');
+  const [queryType, setQueryType] = useState('');
+  const [resolutionStatus, setResolutionStatus] = useState('');
+  const [confidenceLevel, setConfidenceLevel] = useState('');
+  const [overview, setOverview] = useState({});
+  const [events, setEvents] = useState([]);
+  const [gaps, setGaps] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadAnalytics() {
+      setLoading(true);
+      setError('');
+
+      try {
+        const params = new URLSearchParams({ days });
+
+        if (domain) params.set('domain', domain);
+        if (queryType) params.set('query_type', queryType);
+        if (resolutionStatus) params.set('resolution_status', resolutionStatus);
+        if (confidenceLevel) params.set('confidence_level', confidenceLevel);
+
+        const [overviewResponse, eventsResponse, gapsResponse] =
+          await Promise.all([
+            fetch(`${API_URL}/documents/analytics/overview?days=${days}`, {
+              signal: controller.signal,
+            }),
+            fetch(`${API_URL}/documents/analytics/events?${params.toString()}`, {
+              signal: controller.signal,
+            }),
+            fetch(`${API_URL}/documents/analytics/knowledge-gaps?days=${days}`, {
+              signal: controller.signal,
+            }),
+          ]);
+
+        if (!overviewResponse.ok || !eventsResponse.ok || !gapsResponse.ok) {
+          throw new Error('One or more analytics endpoints returned an error.');
+        }
+
+        const overviewData = await overviewResponse.json();
+        const eventsData = await eventsResponse.json();
+        const gapsData = await gapsResponse.json();
+
+        setOverview(
+          overviewData.analytics ||
+          overviewData.overview ||
+          overviewData
+        );
+
+        const eventItems =
+          eventsData.events ||
+          eventsData.query_events ||
+          eventsData.items ||
+          eventsData.data ||
+          [];
+
+        const gapItems =
+          gapsData.knowledge_gaps ||
+          gapsData.gaps ||
+          gapsData.items ||
+          gapsData.data ||
+          [];
+
+        setEvents(Array.isArray(eventItems) ? eventItems : []);
+        setGaps(Array.isArray(gapItems) ? gapItems : []);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message || 'Unable to load analytics.');
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }
+
+    loadAnalytics();
+
+    return () => controller.abort();
+  }, [
+    days,
+    domain,
+    queryType,
+    resolutionStatus,
+    confidenceLevel,
+    refreshKey,
+  ]);
+
+  const total = Number(overview.total_queries || 0);
+  const answered = Number(overview.answered_queries || 0);
+  const unanswered = Number(overview.unanswered_queries || 0);
+  const lowConfidence = Number(overview.low_confidence_queries || 0);
+  const clarifications = Number(overview.clarification_count || 0);
+  const averageConfidence = overview.average_confidence;
+  const averageResponseTime = overview.average_response_time_ms;
+
+  const dailyCounts = overview.daily_query_counts || {};
+  const domainCounts = overview.domain_distribution || {};
+  const typeCounts = overview.query_type_distribution || {};
+
+  const maxDaily = Math.max(1, ...Object.values(dailyCounts).map(Number));
+  const maxDomain = Math.max(1, ...Object.values(domainCounts).map(Number));
+  const maxType = Math.max(1, ...Object.values(typeCounts).map(Number));
+
+  const formatDate = (value) => {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+      ? String(value)
+      : date.toLocaleString();
+  };
+
+  const displayConfidence = (value) => {
+    if (value === null || value === undefined || value === '') return 'N/A';
+    const number = Number(value);
+    return Number.isFinite(number)
+      ? `${(number <= 1 ? number * 100 : number).toFixed(1)}%`
+      : 'N/A';
+  };
+
+  const displayValue = (value) => {
+    if (value === null || value === undefined || value === '') return '—';
+    return String(value);
+  };
+
+  const getStatusStyle = (status) => {
+    const value = String(status || '').toLowerCase();
+
+    if (value.includes('answered') || value.includes('generated')) {
+      return 'bg-green-100 text-green-700';
+    }
+
+    if (value.includes('unanswered') || value.includes('failed')) {
+      return 'bg-red-100 text-red-700';
+    }
+
+    if (value.includes('low') || value.includes('clarification')) {
+      return 'bg-amber-100 text-amber-700';
+    }
+
+    return 'bg-slate-100 text-slate-700';
+  };
+
+  const MetricCard = ({ title, value, subtitle }) => (
+    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <p className="text-sm font-medium text-slate-500">{title}</p>
+      <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
+      {subtitle && <p className="mt-1 text-xs text-slate-400">{subtitle}</p>}
+    </div>
+  );
+
+  const Distribution = ({ title, data, max }) => (
+    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h3 className="mb-4 font-semibold text-slate-800">{title}</h3>
+      {Object.keys(data).length === 0 ? (
+        <p className="text-sm text-slate-400">No data available yet.</p>
+      ) : (
+        <div className="space-y-4">
+          {Object.entries(data).map(([label, value]) => (
+            <div key={label}>
+              <div className="mb-1 flex justify-between gap-3 text-sm">
+                <span className="truncate text-slate-600">{label}</span>
+                <span className="font-medium text-slate-800">{value}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-indigo-500"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (Number(value) / max) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (loading) {
+    return (
+      <div className="flex min-h-64 items-center justify-center gap-3 text-slate-500">
+        <Loader2 className="h-5 w-5 animate-spin" />
+        Loading analytics...
+      </div>
+    );
+  }
+
+  return (
+    <div className="analytics-theme min-h-full space-y-6 rounded-2xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900">
+            Query Analytics
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Monitor query activity, response quality and potential knowledge gaps.
+          </p>
+        </div>
+
+        <button
+          onClick={() => setRefreshKey((value) => value + 1)}
+          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <Activity className="h-4 w-4" />
+          Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {error}
+          <button
+            onClick={() => setRefreshKey((value) => value + 1)}
+            className="ml-2 font-semibold underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
+        <select
+          value={days}
+          onChange={(event) => setDays(event.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+        >
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+
+        <input
+          value={domain}
+          onChange={(event) => setDomain(event.target.value)}
+          placeholder="Filter by domain"
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+        />
+
+        <select
+          value={queryType}
+          onChange={(event) => setQueryType(event.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+        >
+          <option value="">All query types</option>
+          <option value="factual">Factual</option>
+          <option value="procedural">Procedural</option>
+          <option value="comparative">Comparative</option>
+          <option value="ambiguous">Ambiguous</option>
+          <option value="multi_part">Multi-part</option>
+        </select>
+
+        <select
+          value={resolutionStatus}
+          onChange={(event) => setResolutionStatus(event.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+        >
+          <option value="">All resolution statuses</option>
+          <option value="answered">Answered</option>
+          <option value="unanswered">Unanswered</option>
+          <option value="low_confidence">Low confidence</option>
+        </select>
+
+        <select
+          value={confidenceLevel}
+          onChange={(event) => setConfidenceLevel(event.target.value)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
+        >
+          <option value="">All confidence levels</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard title="Total Queries" value={total} />
+        <MetricCard title="Answered Queries" value={answered} />
+        <MetricCard title="Unanswered Queries" value={unanswered} />
+        <MetricCard title="Low Confidence" value={lowConfidence} />
+        <MetricCard title="Clarifications Required" value={clarifications} />
+        <MetricCard
+          title="Average Confidence"
+          value={displayConfidence(averageConfidence)}
+        />
+        <MetricCard
+          title="Average Response Time"
+          value={
+            averageResponseTime === null || averageResponseTime === undefined
+              ? 'N/A'
+              : `${Number(averageResponseTime).toFixed(1)} ms`
+          }
+        />
+        <MetricCard
+          title="Potential Knowledge Gaps"
+          value={gaps.length}
+          subtitle="Patterns returned by the gap detection endpoint"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <Distribution
+          title="Queries by Domain"
+          data={domainCounts}
+          max={maxDomain}
+        />
+        <Distribution
+          title="Queries by Type"
+          data={typeCounts}
+          max={maxType}
+        />
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-4 font-semibold text-slate-800">
+          Daily Query Activity
+        </h3>
+        {Object.keys(dailyCounts).length === 0 ? (
+          <p className="text-sm text-slate-400">No daily activity recorded yet.</p>
+        ) : (
+          <div className="flex min-h-44 items-end gap-3 overflow-x-auto">
+            {Object.entries(dailyCounts)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([date, count]) => (
+                <div
+                  key={date}
+                  className="flex min-w-10 flex-1 flex-col items-center gap-2"
+                >
+                  <span className="text-xs text-slate-500">{count}</span>
+                  <div
+                    className="w-full max-w-12 rounded-t-md bg-indigo-500"
+                    style={{
+                      height: `${Math.max(5, (Number(count) / maxDaily) * 120)}px`,
+                    }}
+                  />
+                  <span className="text-center text-[10px] text-slate-400">
+                    {date.slice(5)}
+                  </span>
+                </div>
+              ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-4 font-semibold text-slate-800">
+          Potential Knowledge Gaps
+        </h3>
+
+        {gaps.length === 0 ? (
+          <p className="text-sm text-slate-400">
+            No potential knowledge gaps detected for this period.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="p-3">Query / Topic</th>
+                  <th className="p-3">Domain</th>
+                  <th className="p-3">Occurrences</th>
+                  <th className="p-3">Confidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {gaps.map((gap, index) => (
+                  <tr key={gap.id || gap.query || index} className="border-b last:border-0">
+                    <td className="max-w-xs p-3 text-slate-700">
+                      {displayValue(gap.query || gap.topic || gap.normalized_query)}
+                    </td>
+                    <td className="p-3">{displayValue(gap.domain)}</td>
+                    <td className="p-3">
+                      {displayValue(
+                        gap.repetition_count ??
+                        gap.occurrences ??
+                        gap.count
+                      )}
+                    </td>
+                    <td className="p-3">
+                      {displayConfidence(gap.average_confidence ?? gap.confidence)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-3 text-xs text-slate-400">
+          Gap patterns are based on the backend's recorded repeated unsupported or low-confidence queries.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-4 font-semibold text-slate-800">
+          Recent Query History
+        </h3>
+
+        {events.length === 0 ? (
+          <p className="text-sm text-slate-400">
+            No query events found for the selected filters.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[850px] text-left text-sm">
+              <thead className="border-b bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="p-3">Time</th>
+                  <th className="p-3">Query</th>
+                  <th className="p-3">Domain</th>
+                  <th className="p-3">Type</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Confidence</th>
+                  <th className="p-3">Response Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((item, index) => (
+                  <tr
+                    key={item.event_id || item.id || index}
+                    className="border-b last:border-0"
+                  >
+                    <td className="whitespace-nowrap p-3 text-slate-500">
+                      {formatDate(item.timestamp)}
+                    </td>
+                    <td className="max-w-xs p-3 text-slate-700">
+                      <span className="line-clamp-2">
+                        {displayValue(item.query)}
+                      </span>
+                    </td>
+                    <td className="p-3">{displayValue(item.domain)}</td>
+                    <td className="p-3">{displayValue(item.query_type)}</td>
+                    <td className="p-3">
+                      <span className={`rounded-full px-2 py-1 text-xs ${getStatusStyle(item.resolution_status)}`}>
+                        {displayValue(item.resolution_status)}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      {displayConfidence(item.confidence)}
+                    </td>
+                    <td className="p-3">
+                      {item.response_time_ms == null
+                        ? '—'
+                        : `${item.response_time_ms} ms`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function App() {
   const [activePage, setActivePage] = useState('Overview')
@@ -676,7 +1138,8 @@ function App() {
     'Knowledge Base': 'Upload, process and manage your knowledge sources.',
     'Ask Documents': 'Ask questions and retrieve relevant information from your documents.',
     'Retrieval Explorer': 'Inspect retrieved passages, source documents and relevance scores.',
-    Evaluation: 'Review the retrieval evaluation and testing status.',
+    Evaluation: 'Review the retrieval evaluation and testing status.', 
+    Analytics: 'Monitor query performance, response confidence, and knowledge gaps.',
   }
 
   // --------------------------------------------------
@@ -929,10 +1392,13 @@ function App() {
     // ================================================
     // KNOWLEDGE BASE
     // ================================================
+    if (activePage === 'Analytics') {
+    return <AnalyticsDashboard />;
+   }
 
     if (activePage === 'Knowledge Base') {
       return (
-        <div className="space-y-6">
+        <div className="min-h-full space-y-6 rounded-2xl bg-slate-950 p-5 text-slate-100">
 
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -1604,7 +2070,7 @@ function App() {
       ]
 
       return (
-        <div className="space-y-6">
+        <div className="min-h-full space-y-6 rounded-2xl bg-slate-950 p-5 text-slate-100">
           <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <div className="flex items-start gap-3">
               <div className="rounded-xl bg-emerald-500/10 p-3">
@@ -1678,7 +2144,7 @@ function App() {
     // ================================================
 
     return (
-      <div className="space-y-6">
+      <div className="min-h-full space-y-6 rounded-2xl bg-slate-950 p-5 text-slate-100">
         <section className="relative overflow-hidden rounded-3xl border border-violet-500/20 bg-gradient-to-br from-violet-600/20 via-slate-900 to-cyan-500/10 p-6 sm:p-8">
           <div className="pointer-events-none absolute -right-12 -top-16 h-56 w-56 rounded-full bg-violet-500/10 blur-3xl" />
           <div className="relative max-w-2xl">
