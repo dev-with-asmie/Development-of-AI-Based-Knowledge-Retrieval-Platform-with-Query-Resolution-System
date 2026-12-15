@@ -25,7 +25,8 @@ COMPARATIVE_PATTERNS = [
     r"\bmore than\b",
     r"\bless than\b",
     r"\bmost\b",
-    r"\bleast\b",
+    r"(?<!at )\bleast\b",
+    r"\bleast\s+(?:expensive|costly|similar|different|effective)\b",
     r"\bsimilarit(?:y|ies)\b",
 ]
 
@@ -44,7 +45,7 @@ PROCEDURAL_PATTERNS = [
     r"\bguide\b",
     r"\bconfigure\b",
     r"\binstall\b",
-    r"\bsubmit\b",
+    r"\bsubmit(?:ted|ting)?\b",
     r"\bcreate\b",
     r"\btroubleshoot\b",
     r"\bresolve\b",

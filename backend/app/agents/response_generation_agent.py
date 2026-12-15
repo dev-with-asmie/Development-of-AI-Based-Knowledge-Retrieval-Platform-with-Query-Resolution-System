@@ -20,7 +20,6 @@ def _parse_markdown_table(text: str) -> list[dict]:
         return []
 
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-
     known_headers = {
         "ticket_id", "category", "issue", "resolution",
         "priority", "status", "id", "name",
@@ -44,7 +43,6 @@ def _parse_markdown_table(text: str) -> list[dict]:
                 cell.strip().replace(" ", "")
                 for cell in lines[row_index].strip("|").split("|")
             ]
-
             if separator and all(
                 re.fullmatch(r":?-{3,}:?", cell)
                 for cell in separator
@@ -80,7 +78,6 @@ def _records_from_result(result: dict) -> list[dict]:
     if isinstance(matched, dict):
         for key in ("records", "rows", "data", "matched_records"):
             nested = matched.get(key)
-
             if isinstance(nested, list):
                 matched = nested
                 break
@@ -97,257 +94,145 @@ def _records_from_result(result: dict) -> list[dict]:
         records = [
             item for item in matched if isinstance(item, dict)
         ]
-
         if records:
             return records
 
     return _parse_markdown_table(result.get("text", ""))
 
 
-def _select_requested_fields(query: str) -> list[str]:
-    """Identify every structured field requested by the user."""
+def _select_requested_field(query: str) -> tuple[str, str] | None:
+    """Identify the exact field requested by the user."""
     q = " ".join(query.lower().split())
 
-    patterns = {
-        "reason": (
-            r"\b(why|reason|cause|root cause|what caused|explanation)\b"
-        ),
-        "resolution": (
-            r"\b(resolution|solution|troubleshooting|resolve|"
-            r"fix|fixed|fixing|repair|remedy)\b"
-        ),
-        "priority": r"\b(priority|priorities|urgency)\b",
-        "status": r"\b(status|state|progress)\b",
-        "category": r"\b(category|type)\b",
-        "issue": (
-            r"\b(issue|problem|reported problem|reported issue)\b"
-        ),
-    }
+    # Reason questions.
+    if re.search(
+        r"\b(why|reason|cause|root cause|what caused|explanation)\b",
+        q,
+    ):
+        return "reason", "reason"
 
-    return [
-        field
-        for field, pattern in patterns.items()
-        if re.search(pattern, q)
+    # Resolution questions: check before the general issue field.
+    if re.search(
+        r"\b(resolution|solution|troubleshooting|resolve|resolved|"
+        r"fix|fixed|fixing|repair|remedy|"
+        r"how can .* be resolved|how .* resolve|"
+        r"steps to fix|how to fix|address the issue)\b",
+        q,
+    ):
+        return "resolution", "resolution"
+
+    field_patterns = [
+        ("priority", r"\b(priority|urgency)\b", "priority"),
+        ("status", r"\b(status|state|progress)\b", "status"),
+        ("category", r"\b(category|type)\b", "category"),
+        ("issue", r"\b(issue|problem|reported problem|reported issue)\b", "issue"),
     ]
 
+    for label, pattern, key in field_patterns:
+        if re.search(pattern, q):
+            return label, key
 
-def _clean_record_value(value: Any) -> str | None:
-    """Convert a record value into clean display text."""
-    if value is None:
-        return None
-
-    cleaned = str(value).strip()
-
-    if cleaned.lower() in {"", "nan", "none", "null"}:
-        return None
-
-    return cleaned
+    return None
 
 
 def _answer_structured_record_question(
     query: str,
     results: list[dict],
 ) -> tuple[str, list[dict]] | None:
-    """Answer structured-record questions deterministically."""
+    """Answer structured-record questions without an LLM."""
+    requested = _select_requested_field(query)
 
-    requested_fields = _select_requested_fields(query)
-
-    if not requested_fields:
+    if requested is None:
         return None
 
-    field_labels = {
-        "reason": "reason",
-        "resolution": "resolution",
-        "priority": "priority",
-        "status": "status",
-        "category": "category",
-        "issue": "issue",
-    }
-
+    field_label, field_key = requested
     sources = []
     candidate_records = []
 
     for index, result in enumerate(results, start=1):
-        if not isinstance(result, dict):
-            continue
-
-        records = _records_from_result(result)
-
-        if not records:
-            continue
-
-        source_name = (
-            result.get("source")
-            or result.get("filename")
-            or "Unknown source"
+        source_name = result.get("source") or result.get(
+            "filename", "Unknown source"
         )
 
-        source_id = f"Source {index}"
-
-        sources.append({
-            "source_id": source_id,
+        source = {
+            "source_id": f"Source {index}",
             "filename": source_name,
             "chunk_index": result.get("chunk_index"),
             "relevance_score": result.get("relevance_score"),
-        })
+        }
+        sources.append(source)
 
-        for record in records:
+        for record in _records_from_result(result):
             normalized = {
                 _normalize_field_name(key): value
                 for key, value in record.items()
             }
-
-            candidate_records.append({
-                "record": normalized,
-                "source_id": source_id,
-            })
+            candidate_records.append(
+                (normalized, source["source_id"])
+            )
 
     if not candidate_records:
         return None
 
-    # Remove duplicate records while preserving their original source.
-    unique_records = []
-    seen_records = set()
-
-    for item in candidate_records:
-        record = item["record"]
-
-        fingerprint = tuple(sorted(
-            (key, str(value).strip())
-            for key, value in record.items()
-        ))
-
-        if fingerprint in seen_records:
-            continue
-
-        seen_records.add(fingerprint)
-        unique_records.append(item)
-
-    candidate_records = unique_records
-
-    # Filter by every explicitly mentioned ticket ID.
-    ticket_ids = [
-        value.upper()
-        for value in re.findall(
-            r"\bT-\d+\b",
-            query,
-            flags=re.IGNORECASE,
-        )
-    ]
-
-    if ticket_ids:
-        requested_ids = set(ticket_ids)
-
-        matching = [
-            item for item in candidate_records
-            if str(
-                item["record"].get("ticket_id", "")
-            ).strip().upper() in requested_ids
-        ]
-
-        if matching:
-            candidate_records = matching
-
-    # Support queries such as "list all currently open tickets".
-    query_lower = query.lower()
-
-    status_filter = None
-
-    if re.search(r"\b(open|currently open)\b", query_lower):
-        status_filter = "open"
-    elif re.search(r"\b(closed)\b", query_lower):
-        status_filter = "closed"
-    elif re.search(r"\b(resolved)\b", query_lower):
-        status_filter = "resolved"
-
-    if status_filter:
-        matching = [
-            item for item in candidate_records
-            if status_filter in str(
-                item["record"].get("status", "")
-            ).strip().lower()
-        ]
-
-        if matching:
-            candidate_records = matching
-
-    if not candidate_records:
-        return None
-
-    # If the query does not identify a ticket, but retrieval returned
-    # only one record, use that record for contextual follow-up questions.
-    # For comparisons and list queries, retain all matching records.
-    is_multi_record_query = bool(
-        re.search(
-            r"\b(compare|comparison|list|all|each|every|"
-            r"both|between)\b",
-            query_lower,
-        )
+    # Prefer the ticket explicitly named in the query.
+    ticket_match = re.search(
+        r"\bT-\d+\b", query, flags=re.IGNORECASE
     )
 
+    if ticket_match:
+        ticket_id = ticket_match.group(0).upper()
+        matching = [
+            item for item in candidate_records
+            if str(item[0].get("ticket_id", "")).strip().upper()
+            == ticket_id
+        ]
+
+        if matching:
+            candidate_records = matching
+
+    record, source_id = candidate_records[0]
+
+    identifier = record.get("ticket_id")
+    subject = f" for ticket {identifier}" if identifier else ""
+    value = record.get(field_key)
+
     if (
-        not ticket_ids
-        and not status_filter
-        and len(candidate_records) > 1
-        and not is_multi_record_query
+        value is None
+        or not str(value).strip()
+        or str(value).strip().lower() in {"nan", "none", "null"}
     ):
-        candidate_records = candidate_records[:1]
-
-    answer_lines = []
-
-    for item in candidate_records:
-        record = item["record"]
-        source_id = item["source_id"]
-
-        identifier = (
-            _clean_record_value(record.get("ticket_id"))
-            or _clean_record_value(record.get("id"))
-        )
-
-        fields = []
-
-        for field in requested_fields:
-            value = _clean_record_value(record.get(field))
-
-            if value is None:
-                continue
-
-            label = field_labels[field].capitalize()
-            fields.append(f"{label}: {value}")
-
-        if not fields:
-            requested_names = ", ".join(
-                field_labels[field]
-                for field in requested_fields
-            )
-
-            if identifier:
-                answer_lines.append(
-                    f"The available record for {identifier} "
-                    f"does not specify the {requested_names}. "
-                    f"[{source_id}]"
-                )
-            else:
-                answer_lines.append(
-                    f"The available record does not specify "
-                    f"the {requested_names}. [{source_id}]"
-                )
-
-            continue
-
-        if identifier:
-            answer_lines.append(
-                f"{identifier} — {'; '.join(fields)}. [{source_id}]"
+        if field_key == "reason":
+            answer = (
+                f"The available record does not state why{subject} "
+                f"the issue remains unresolved. [{source_id}]"
             )
         else:
-            answer_lines.append(
-                f"{'; '.join(fields)}. [{source_id}]"
+            answer = (
+                f"The available record does not specify the "
+                f"{field_label}{subject}. [{source_id}]"
             )
 
-    if not answer_lines:
-        return None
+        return answer, sources
 
-    answer = "\n".join(answer_lines)
+    value = str(value).strip()
+
+    if field_key == "resolution":
+        if identifier:
+            answer = (
+                f"The resolution for ticket {identifier} is: "
+                f"{value} [{source_id}]"
+            )
+        else:
+            answer = f"The resolution is: {value} [{source_id}]"
+
+    elif identifier:
+        answer = (
+            f"The {field_label} of ticket {identifier} is "
+            f"{value}. [{source_id}]"
+        )
+
+    else:
+        answer = f"The {field_label} is {value}. [{source_id}]"
 
     return answer, sources
 
@@ -418,15 +303,18 @@ ANSWERING RULES:
 1. Use only information supported by the context.
 2. Never invent facts.
 3. Explain when information is insufficient.
-4. Answer every part of the exact question.
+4. Answer the exact field requested.
 5. For structured records, select the correct column.
-6. If multiple fields are requested, answer all of them.
-7. If multiple records are requested, answer for every matching record.
-8. Never substitute priority, status, or issue for resolution.
-9. Cite sources using their exact identifiers, such as [Source 1].
-10. Never invent citations.
-11. Use numbered steps for procedural answers when appropriate.
-12. Keep answers clear and direct.
+6. Never substitute priority, status, or issue for resolution.
+7. Cite sources using their exact identifiers, such as [Source 1].
+8. Never invent citations.
+9. Use numbered steps for procedural answers when appropriate.
+10. Keep answers clear and direct.
+11. Place each source citation immediately after the claim it supports.
+12. For comparisons, discuss each requested item only when retrieved evidence supports it; clearly identify missing evidence.
+13. For multi-part questions, answer each part separately and do not silently omit a part.
+14. If no relevant evidence is supplied, state that the knowledge base does not contain enough information to answer.
+15. Do not use outside knowledge to fill gaps in the supplied documents.
 
 UNTRUSTED INPUT DATA:
 {untrusted_data}
@@ -472,13 +360,13 @@ def _generate_with_gemini(prompt: str) -> str:
 
     client = genai.Client(
         api_key=api_key,
-        http_options={"timeout": 30000},
+        http_options={"timeout": 90000},
     )
 
     interaction = client.interactions.create(
         model=model_name,
         input=prompt,
-        timeout=30,
+        timeout=90,
     )
 
     answer = interaction.output_text
@@ -488,6 +376,77 @@ def _generate_with_gemini(prompt: str) -> str:
 
     return answer.strip()
 
+
+
+def _build_extractive_fallback(
+    query: str,
+    results: list[dict],
+    sources: list[dict],
+) -> str | None:
+    """Build a conservative answer from directly matching retrieved sentences.
+
+    This is used only when the language model fails. It does not paraphrase or
+    infer: it returns source sentences verbatim with their source citations.
+    """
+    stop_words = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "do",
+        "for", "from", "how", "in", "is", "it", "many", "must",
+        "of", "on", "or", "should", "the", "their", "to", "what",
+        "when", "who", "with", "would", "year",
+    }
+    query_terms = {
+        token for token in re.findall(r"[a-z0-9]+", query.lower())
+        if len(token) > 1 and token not in stop_words
+    }
+    if not query_terms:
+        return None
+
+    # Keep only reasonably relevant passages; weakly related chunks should not
+    # be used to manufacture a fallback answer.
+    ranked = []
+    for index, result in enumerate(results):
+        relevance = float(result.get("relevance_score") or 0.0)
+        if relevance < 0.35:
+            continue
+        filename = result.get("source") or result.get("filename")
+        chunk_index = result.get("chunk_index")
+        source = next((
+            item for item in sources
+            if item.get("filename") == filename
+            and item.get("chunk_index") == chunk_index
+        ), None)
+        if not source:
+            continue
+
+        content = result.get("text") or ""
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+            sentence = re.sub(r"\s+", " ", sentence).strip(" -•\t")
+            if len(sentence) < 18:
+                continue
+            sentence_terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
+            overlap = query_terms.intersection(sentence_terms)
+            # Require multiple meaningful query terms to occur in the sentence.
+            if len(overlap) < 2:
+                continue
+            coverage = len(overlap) / max(1, len(query_terms))
+            ranked.append((coverage, relevance, sentence, source["source_id"]))
+
+    if not ranked:
+        return None
+
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    selected = []
+    seen = set()
+    for _, _, sentence, source_id in ranked:
+        key = sentence.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        selected.append(f"{sentence} [{source_id}]")
+        if len(selected) == 3:
+            break
+
+    return " ".join(selected) if selected else None
 
 def generate_response(
     query: str,
@@ -621,6 +580,37 @@ def generate_response(
         }
 
     except Exception as error:
+        # Invalid citations are a grounding/security failure, not a provider
+        # outage; never hide them by substituting an extractive response.
+        if isinstance(error, ValueError) and "Invalid citation detected" in str(error):
+            return {
+                "success": False,
+                "status": "generation_failed",
+                "query": query,
+                "answer": None,
+                "sources": sources,
+                "message": str(error),
+            }
+
+        # A temporary Gemini outage must not discard a directly answerable
+        # result. Return only verbatim, relevant evidence with citations.
+        fallback_answer = _build_extractive_fallback(
+            query.strip(), results, sources
+        )
+        if fallback_answer:
+            return {
+                "success": True,
+                "status": "generated_fallback",
+                "query": query,
+                "answer": fallback_answer,
+                "sources": sources,
+                "retrieval_confidence": retrieval_result.get(
+                    "retrieval_confidence", 0.0
+                ),
+                "model": "extractive_fallback",
+                "generation_warning": str(error),
+            }
+
         return {
             "success": False,
             "status": "generation_failed",

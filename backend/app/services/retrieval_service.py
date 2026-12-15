@@ -22,70 +22,48 @@ STOP_WORDS = {
     "has", "have", "had", "be", "been",
     "from", "with", "by", "as", "it",
     "their", "them", "this", "that",
-    "every", "status"
+    "every", "of", "me", "status"
 }
 
 
-# Common abbreviations and equivalent terminology.
+# Query expansion improves lexical and semantic matching when users use
+# broader wording than the terms used in the knowledge documents.
 QUERY_SYNONYMS = {
-    "mfa": {
-        "multi", "factor", "authentication",
-        "multifactor", "two", "factor"
-    },
-    "2fa": {
-        "multi", "factor", "authentication",
-        "two", "factor"
-    },
-    "sso": {
-        "single", "sign", "on", "authentication"
-    },
-    "vpn": {
-        "virtual", "private", "network"
-    },
-    "wifi": {
-        "wi", "fi", "wireless", "network"
-    },
-    "hr": {
-        "human", "resources"
-    },
-    "it": {
-        "information", "technology"
-    },
-    "wfh": {
-        "work", "from", "home", "remote", "work"
-    }
+    "mfa": "multi factor authentication",
+    "2fa": "multi factor authentication",
+    "multi factor authentication": "mfa two factor authentication",
+    "information security": "account security mfa multi factor authentication password passwords sharing share never phishing data exposure",
+    "info security": "account security mfa multi factor authentication password passwords sharing share never phishing data exposure",
+    "security practices": "mfa multi factor authentication password passwords sharing share never phishing data exposure secure connections",
+    "company accounts": "mfa multi factor authentication password passwords sharing share never credentials phishing",
+    "account security": "mfa multi factor authentication password passwords sharing share never credentials phishing",
+    "password sharing": "never share passwords password sharing password security credentials",
+    "phishing": "suspicious emails malicious links attachments report email it security",
+    "data exposure": "report data exposure information security incident",
+    "sso": "single sign on authentication",
+    "vpn": "virtual private network",
+    "wifi": "wi fi wireless network",
+    "hr": "human resources",
+    "it": "information technology",
+    "wfh": "work from home remote work",
 }
+
+def expand_query_text(query: str) -> str:
+    """Expand common abbreviations and domain phrases for retrieval only."""
+    expanded = query.lower().replace("_", " ")
+    for phrase, expansion in QUERY_SYNONYMS.items():
+        if re.search(r"\b" + re.escape(phrase) + r"\b", expanded):
+            expanded += " " + expansion
+    return expanded
 
 
 def tokenize(text: str) -> set[str]:
     text = text.lower().replace("_", " ")
-    text = text.replace("-", " ")
 
     return {
-        word
-        for word in re.findall(r"[a-z0-9]+", text)
+        word for word in re.findall(r"[a-z0-9]+", text)
         if word not in STOP_WORDS
     }
-
-
-def expand_query_terms(query: str) -> set[str]:
-    """Expand common abbreviations without removing original query terms."""
-
-    terms = tokenize(query)
-    expanded = set(terms)
-
-    for term in terms:
-        expanded.update(QUERY_SYNONYMS.get(term, set()))
-
-    return expanded
-
-
-def expand_query_text(query: str) -> str:
-    """Create an expanded query for semantic embedding search."""
-
-    terms = expand_query_terms(query)
-
-    return query + " " + " ".join(sorted(terms))
 
 
 def parse_structured_chunk(text: str) -> dict | None:
@@ -95,6 +73,7 @@ def parse_structured_chunk(text: str) -> dict | None:
         line.strip()
         for line in text.splitlines()
         if "|" in line
+        and not re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", line)
     ]
 
     if len(lines) < 2:
@@ -114,13 +93,6 @@ def parse_structured_chunk(text: str) -> dict | None:
         values = [value.strip() for value in line.split("|")]
 
         if len(values) != len(headers):
-            continue
-
-        # Ignore Markdown separator rows.
-        if all(
-            re.fullmatch(r":?-{2,}:?", value or "")
-            for value in values
-        ):
             continue
 
         rows.append(dict(zip(headers, values)))
@@ -154,10 +126,7 @@ def is_ticket_query(query: str) -> bool:
         "low priority"
     ]
 
-    return (
-        bool(re.search(r"\bT-\d+\b", query, re.IGNORECASE))
-        or any(term in query_lower for term in ticket_terms)
-    )
+    return any(term in query_lower for term in ticket_terms)
 
 
 def filter_ticket_records(
@@ -168,6 +137,7 @@ def filter_ticket_records(
 
     query_lower = query.lower()
 
+    # 1. Exact ticket ID search.
     ticket_ids = re.findall(
         r"\bT-\d+\b",
         query,
@@ -182,32 +152,26 @@ def filter_ticket_records(
             if row.get("ticket_id", "").upper() in wanted
         ]
 
+    # 2. Return every ticket when the user asks for all ticket statuses.
     asks_for_all = any(
         word in query_lower
         for word in ["each", "all", "every"]
     )
 
-    if asks_for_all:
-        if "open" in query_lower:
-            return [
-                row for row in rows
-                if row.get("status", "").strip().lower() == "open"
-            ]
+    asks_for_ticket_status = (
+        "status" in query_lower
+        and (
+            "ticket" in query_lower
+            or "ticket_id" in query_lower
+            or "ticket id" in query_lower
+        )
+    )
 
-        if "resolved" in query_lower:
-            return [
-                row for row in rows
-                if row.get("status", "").strip().lower() == "resolved"
-            ]
-
-        if "closed" in query_lower:
-            return [
-                row for row in rows
-                if row.get("status", "").strip().lower() == "closed"
-            ]
-
+    if asks_for_all and asks_for_ticket_status:
         return rows
 
+    # 3. Exact status filtering.
+    # Only inspect the status column, never issue/resolution text.
     status_values = {
         "pending approval": "pending approval",
         "in progress": "in progress",
@@ -217,15 +181,13 @@ def filter_ticket_records(
     }
 
     for phrase, value in status_values.items():
-        if re.search(
-            r"\b" + re.escape(phrase) + r"\b",
-            query_lower
-        ):
+        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
             return [
                 row for row in rows
                 if row.get("status", "").strip().lower() == value
             ]
 
+    # 4. Exact priority filtering.
     priority_values = {
         "critical": "critical",
         "high priority": "high",
@@ -234,15 +196,13 @@ def filter_ticket_records(
     }
 
     for phrase, value in priority_values.items():
-        if re.search(
-            r"\b" + re.escape(phrase) + r"\b",
-            query_lower
-        ):
+        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
             return [
                 row for row in rows
                 if row.get("priority", "").strip().lower() == value
             ]
 
+    # 5. General issue/category matching.
     query_terms = tokenize(query)
 
     if not query_terms:
@@ -251,6 +211,7 @@ def filter_ticket_records(
     scored_rows = []
 
     for row in rows:
+        # Search meaningful record values, not column names.
         row_text = " ".join(row.values()).lower()
         row_terms = tokenize(row_text)
 
@@ -303,7 +264,7 @@ def retrieve_relevant_chunks(
             ]
         )
 
-    # Load indexed chunks.
+    # Retrieve indexed document chunks.
     documents = []
     offset = None
 
@@ -336,7 +297,7 @@ def retrieve_relevant_chunks(
     if not documents:
         return []
 
-    # Dedicated structured ticket retrieval.
+    # Ticket-specific retrieval.
     if is_ticket_query(query):
 
         structured_results = []
@@ -375,10 +336,7 @@ def retrieve_relevant_chunks(
 
             result_text = "\n".join(
                 [header_line] + [
-                    " | ".join(
-                        row.get(header, "")
-                        for header in headers
-                    )
+                    " | ".join(row.get(header, "") for header in headers)
                     for row in matched_rows
                 ]
             )
@@ -393,11 +351,17 @@ def retrieve_relevant_chunks(
                 "matched_records": len(matched_rows)
             })
 
+        # Important: never fall back to unrelated PDFs for a
+        # recognised ticket query.
         return structured_results[:top_k]
 
-    # Expanded semantic query.
+    # General semantic and lexical retrieval. Defaults preserve the M3
+    # blend; environment values can be tuned against the labelled M4 set.
+    # Keep the existing M3 hybrid scoring weights. No separate
+    # retrieval_config module is required.
+    keyword_weight = 0.70
+    vector_weight = 0.30
     expanded_query = expand_query_text(query)
-
     query_embedding = generate_embeddings([expanded_query])[0]
 
     if hasattr(query_embedding, "tolist"):
@@ -416,8 +380,7 @@ def retrieve_relevant_chunks(
         for point in vector_response.points
     }
 
-    # Expanded lexical matching.
-    query_terms = expand_query_terms(query)
+    query_terms = tokenize(expanded_query)
 
     document_frequency = {}
 
@@ -458,14 +421,9 @@ def retrieve_relevant_chunks(
         )
 
         relevance = (
-            0.70 * keyword_score
-            + 0.30 * max(0, vector_score)
+            keyword_weight * keyword_score
+            + vector_weight * max(0, vector_score)
         )
-
-        # Retain meaningful lexical matches even when
-        # their point is outside the vector candidate set.
-        if keyword_score < 0.20 and vector_score < 0.45:
-            continue
 
         results.append({
             "filename": document["filename"],

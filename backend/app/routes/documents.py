@@ -101,16 +101,19 @@ def _get_query_type(classification: Any) -> str:
 
 
 def _get_confidence(response: Any, retrieval: Any) -> float | None:
-    """Extract an actual confidence value without inventing one."""
+    """
+    Extract retrieval confidence from the retrieval result first.
+    The response may contain a default zero when confidence is absent.
+    """
 
-    response_dict = _as_dict(response)
     retrieval_dict = _as_dict(retrieval)
+    response_dict = _as_dict(response)
 
     candidates = [
+        retrieval_dict.get("confidence"),
+        retrieval_dict.get("retrieval_confidence"),
         response_dict.get("retrieval_confidence"),
         response_dict.get("confidence"),
-        retrieval_dict.get("retrieval_confidence"),
-        retrieval_dict.get("confidence"),
     ]
 
     for value in candidates:

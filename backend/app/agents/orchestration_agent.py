@@ -126,11 +126,13 @@ def process_query(
         )
 
         refined_query = build_contextualized_query(
-            normalized_query,
-            history,
+        normalized_query,
+        history,
         )
 
-        classification = classify_query(refined_query)
+        # Classify only the current user message.
+        # Conversation context is retained for retrieval.
+        classification = classify_query(normalized_query)
 
         add_message(
             conversation_id,
