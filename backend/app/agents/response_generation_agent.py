@@ -530,8 +530,9 @@ def generate_response(
             "answer": answer,
             "sources": sources,
             "retrieval_confidence": retrieval_result.get(
-                "retrieval_confidence", 0.0
-            ),
+            "confidence",
+            retrieval_result.get("retrieval_confidence", 0.0)
+            ), 
             "model": "structured_record_lookup",
         }
 
@@ -570,8 +571,9 @@ def generate_response(
             "answer": answer,
             "sources": sources,
             "retrieval_confidence": retrieval_result.get(
-                "retrieval_confidence", 0.0
-            ),
+            "confidence",
+            retrieval_result.get("retrieval_confidence", 0.0)
+            ), 
             "model": (
                 os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
                 if generator is None
@@ -605,7 +607,8 @@ def generate_response(
                 "answer": fallback_answer,
                 "sources": sources,
                 "retrieval_confidence": retrieval_result.get(
-                    "retrieval_confidence", 0.0
+                "confidence",
+                retrieval_result.get("retrieval_confidence", 0.0)
                 ),
                 "model": "extractive_fallback",
                 "generation_warning": str(error),

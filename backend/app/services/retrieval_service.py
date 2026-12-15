@@ -22,12 +22,10 @@ STOP_WORDS = {
     "has", "have", "had", "be", "been",
     "from", "with", "by", "as", "it",
     "their", "them", "this", "that",
-    "every", "of", "me", "status"
+    "every", "status"
 }
 
 
-# Query expansion improves lexical and semantic matching when users use
-# broader wording than the terms used in the knowledge documents.
 QUERY_SYNONYMS = {
     "mfa": "multi factor authentication",
     "2fa": "multi factor authentication",
@@ -48,12 +46,15 @@ QUERY_SYNONYMS = {
     "wfh": "work from home remote work",
 }
 
+
 def expand_query_text(query: str) -> str:
-    """Expand common abbreviations and domain phrases for retrieval only."""
+    """Expand common abbreviations and domain phrases for retrieval."""
     expanded = query.lower().replace("_", " ")
+
     for phrase, expansion in QUERY_SYNONYMS.items():
         if re.search(r"\b" + re.escape(phrase) + r"\b", expanded):
             expanded += " " + expansion
+
     return expanded
 
 
@@ -73,7 +74,10 @@ def parse_structured_chunk(text: str) -> dict | None:
         line.strip()
         for line in text.splitlines()
         if "|" in line
-        and not re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", line)
+        and not re.fullmatch(
+            r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*",
+            line
+        )
     ]
 
     if len(lines) < 2:
@@ -106,27 +110,61 @@ def parse_structured_chunk(text: str) -> dict | None:
     }
 
 
+# ---------------------------------------------------------
+# TICKET ID NORMALIZATION
+# ---------------------------------------------------------
+
+def extract_ticket_ids(query: str) -> set[str]:
+    """
+    Extract ticket IDs in formats such as:
+    T503, T-503, T_503, or T 503.
+    Always return the normalized T-503 format.
+    """
+    matches = re.findall(
+        r"\bT[\s_-]?(\d+)\b",
+        str(query),
+        flags=re.IGNORECASE
+    )
+
+    return {
+        f"T-{number}"
+        for number in matches
+    }
+
+
+def normalize_ticket_id(value: str) -> str:
+    """Normalize a ticket ID before comparing it."""
+
+    match = re.search(
+        r"\bT[\s_-]?(\d+)\b",
+        str(value),
+        flags=re.IGNORECASE
+    )
+
+    if not match:
+        return ""
+
+    return f"T-{match.group(1)}"
+
+
 def is_ticket_query(query: str) -> bool:
-    """Identify questions intended for the ticket dataset."""
+    """
+    Identify questions intended for the ticket dataset.
 
-    query_lower = query.lower()
+    Do not route every generic 'status' or 'priority' question
+    to ticket retrieval. An explicit ticket reference is needed.
+    """
 
-    ticket_terms = [
-        "ticket",
-        "ticket_id",
-        "ticket id",
-        "priority",
-        "status",
-        "open tickets",
-        "resolved tickets",
-        "pending approval",
-        "critical tickets",
-        "high priority",
-        "medium priority",
-        "low priority"
-    ]
+    if extract_ticket_ids(query):
+        return True
 
-    return any(term in query_lower for term in ticket_terms)
+    return bool(
+        re.search(
+            r"\btickets?\b|\bticket[_ ]id\b",
+            query,
+            flags=re.IGNORECASE
+        )
+    )
 
 
 def filter_ticket_records(
@@ -137,24 +175,29 @@ def filter_ticket_records(
 
     query_lower = query.lower()
 
-    # 1. Exact ticket ID search.
-    ticket_ids = re.findall(
-        r"\bT-\d+\b",
-        query,
-        flags=re.IGNORECASE
-    )
+    # 1. Exact ticket ID matching.
+    # A requested ID is a hard constraint.
+    # Never substitute a different ticket if it is not found.
 
-    if ticket_ids:
-        wanted = {value.upper() for value in ticket_ids}
+    wanted_ids = extract_ticket_ids(query)
 
-        return [
-            row for row in rows
-            if row.get("ticket_id", "").upper() in wanted
-        ]
+    if wanted_ids:
+        matched_rows = []
+
+        for row in rows:
+            row_ticket_id = normalize_ticket_id(
+                row.get("ticket_id", "")
+            )
+
+            if row_ticket_id in wanted_ids:
+                matched_rows.append(row)
+
+        return matched_rows
 
     # 2. Return every ticket when the user asks for all ticket statuses.
+
     asks_for_all = any(
-        word in query_lower
+        re.search(r"\b" + word + r"\b", query_lower)
         for word in ["each", "all", "every"]
     )
 
@@ -171,7 +214,7 @@ def filter_ticket_records(
         return rows
 
     # 3. Exact status filtering.
-    # Only inspect the status column, never issue/resolution text.
+
     status_values = {
         "pending approval": "pending approval",
         "in progress": "in progress",
@@ -181,13 +224,17 @@ def filter_ticket_records(
     }
 
     for phrase, value in status_values.items():
-        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
+        if re.search(
+            r"\b" + re.escape(phrase) + r"\b",
+            query_lower
+        ):
             return [
                 row for row in rows
-                if row.get("status", "").strip().lower() == value
+                if str(row.get("status", "")).strip().lower() == value
             ]
 
     # 4. Exact priority filtering.
+
     priority_values = {
         "critical": "critical",
         "high priority": "high",
@@ -196,13 +243,17 @@ def filter_ticket_records(
     }
 
     for phrase, value in priority_values.items():
-        if re.search(r"\b" + re.escape(phrase) + r"\b", query_lower):
+        if re.search(
+            r"\b" + re.escape(phrase) + r"\b",
+            query_lower
+        ):
             return [
                 row for row in rows
-                if row.get("priority", "").strip().lower() == value
+                if str(row.get("priority", "")).strip().lower() == value
             ]
 
     # 5. General issue/category matching.
+
     query_terms = tokenize(query)
 
     if not query_terms:
@@ -211,17 +262,21 @@ def filter_ticket_records(
     scored_rows = []
 
     for row in rows:
-        # Search meaningful record values, not column names.
-        row_text = " ".join(row.values()).lower()
-        row_terms = tokenize(row_text)
+        row_text = " ".join(
+            str(value) for value in row.values()
+        ).lower()
 
+        row_terms = tokenize(row_text)
         matched = query_terms.intersection(row_terms)
 
         if matched:
             score = len(matched) / len(query_terms)
             scored_rows.append((score, row))
 
-    scored_rows.sort(key=lambda item: item[0], reverse=True)
+    scored_rows.sort(
+        key=lambda item: item[0],
+        reverse=True
+    )
 
     if scored_rows and scored_rows[0][0] >= 0.5:
         threshold = max(0.5, scored_rows[0][0] - 0.2)
@@ -233,6 +288,10 @@ def filter_ticket_records(
 
     return []
 
+
+# ---------------------------------------------------------
+# MAIN RETRIEVAL FUNCTION
+# ---------------------------------------------------------
 
 def retrieve_relevant_chunks(
     query: str,
@@ -265,6 +324,7 @@ def retrieve_relevant_chunks(
         )
 
     # Retrieve indexed document chunks.
+
     documents = []
     offset = None
 
@@ -297,7 +357,10 @@ def retrieve_relevant_chunks(
     if not documents:
         return []
 
-    # Ticket-specific retrieval.
+    # -----------------------------------------------------
+    # TICKET-SPECIFIC STRUCTURED RETRIEVAL
+    # -----------------------------------------------------
+
     if is_ticket_query(query):
 
         structured_results = []
@@ -336,7 +399,10 @@ def retrieve_relevant_chunks(
 
             result_text = "\n".join(
                 [header_line] + [
-                    " | ".join(row.get(header, "") for header in headers)
+                    " | ".join(
+                        row.get(header, "")
+                        for header in headers
+                    )
                     for row in matched_rows
                 ]
             )
@@ -351,16 +417,17 @@ def retrieve_relevant_chunks(
                 "matched_records": len(matched_rows)
             })
 
-        # Important: never fall back to unrelated PDFs for a
-        # recognised ticket query.
+        # Never fall back to unrelated documents for a
+        # recognized ticket query.
         return structured_results[:top_k]
 
-    # General semantic and lexical retrieval. Defaults preserve the M3
-    # blend; environment values can be tuned against the labelled M4 set.
-    # Keep the existing M3 hybrid scoring weights. No separate
-    # retrieval_config module is required.
+    # -----------------------------------------------------
+    # GENERAL HYBRID SEMANTIC + KEYWORD RETRIEVAL
+    # -----------------------------------------------------
+
     keyword_weight = 0.70
     vector_weight = 0.30
+
     expanded_query = expand_query_text(query)
     query_embedding = generate_embeddings([expanded_query])[0]
 
@@ -433,6 +500,81 @@ def retrieve_relevant_chunks(
             "keyword_score": round(keyword_score, 4),
             "relevance_score": round(relevance, 4)
         })
+
+    # -----------------------------------------------------
+    # SECURITY-DOMAIN PRECISION PASS
+    # -----------------------------------------------------
+
+    security_intent = any(
+        phrase in query.lower()
+        for phrase in (
+            "information security",
+            "security practices",
+            "account security",
+            "company accounts",
+            "password",
+            "multi factor",
+            "mfa",
+            "2fa",
+            "phishing",
+            "data exposure"
+        )
+    )
+
+    if security_intent:
+
+        security_patterns = (
+            r"\bmfa\b",
+            r"multi[- ]factor",
+            r"two[- ]factor",
+            r"\b2fa\b",
+            r"password",
+            r"credential",
+            r"phishing",
+            r"data exposure",
+            r"suspicious email",
+            r"information security",
+            r"account security"
+        )
+
+        security_results = []
+
+        for item in results:
+            content = item["text"].lower()
+
+            matched_security_terms = sum(
+                1 for pattern in security_patterns
+                if re.search(pattern, content)
+            )
+
+            if matched_security_terms:
+                item["_security_match_count"] = matched_security_terms
+                security_results.append(item)
+
+        if security_results:
+
+            security_results.sort(
+                key=lambda item: (
+                    item["_security_match_count"],
+                    item["keyword_score"],
+                    item["relevance_score"]
+                ),
+                reverse=True
+            )
+
+            for item in security_results:
+                item["relevance_score"] = round(
+                    min(
+                        1.0,
+                        0.70 * item["_security_match_count"] / 4
+                        + 0.30 * item["relevance_score"]
+                    ),
+                    4
+                )
+
+                item.pop("_security_match_count", None)
+
+            return security_results[:top_k]
 
     results.sort(
         key=lambda item: item["relevance_score"],

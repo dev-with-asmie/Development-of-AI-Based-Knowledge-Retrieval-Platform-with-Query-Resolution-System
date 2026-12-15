@@ -18,6 +18,11 @@ from backend.app.services.analytics_service import (
 )
 from backend.app.agents.orchestration_agent import process_query
 
+from backend.app.services.evaluation_service import (
+    run_retrieval_evaluation,
+)
+
+
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +56,7 @@ class AskRequest(BaseModel):
 
 def _as_dict(value: Any) -> dict:
     """Safely convert a value to a dictionary."""
+
     if isinstance(value, dict):
         return value
 
@@ -102,8 +108,11 @@ def _get_query_type(classification: Any) -> str:
 
 def _get_confidence(response: Any, retrieval: Any) -> float | None:
     """
-    Extract retrieval confidence from the retrieval result first.
-    The response may contain a default zero when confidence is absent.
+    Extract retrieval confidence.
+
+    Prefer retrieval-agent confidence. If it is missing or zero while
+    retrieved results contain valid relevance scores, calculate the
+    average from those scores.
     """
 
     retrieval_dict = _as_dict(retrieval)
@@ -116,17 +125,47 @@ def _get_confidence(response: Any, retrieval: Any) -> float | None:
         response_dict.get("confidence"),
     ]
 
+    confidence = None
+
     for value in candidates:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return max(0.0, min(1.0, float(value)))
+            confidence = max(0.0, min(1.0, float(value)))
+            break
 
-    return None
+    if confidence is None or confidence == 0.0:
+        results = _get_retrieval_items(retrieval)
+        scores = []
+
+        for item in results:
+            item_dict = _as_dict(item)
+            payload = _as_dict(item_dict.get("payload"))
+            metadata = _as_dict(item_dict.get("metadata"))
+
+            score = item_dict.get("relevance_score")
+
+            if score is None:
+                score = payload.get("relevance_score")
+
+            if score is None:
+                score = metadata.get("relevance_score")
+
+            if (
+                isinstance(score, (int, float))
+                and not isinstance(score, bool)
+            ):
+                scores.append(
+                    max(0.0, min(1.0, float(score)))
+                )
+
+        if scores:
+            confidence = sum(scores) / len(scores)
+
+    return round(confidence, 4) if confidence is not None else None
 
 
 def _get_domain(retrieval: Any) -> str:
     """
-    Extract domain information only when explicitly available
-    in the retrieved document metadata.
+    Extract domain information from retrieved document metadata.
     """
 
     retrieval_dict = _as_dict(retrieval)
@@ -204,11 +243,10 @@ def _get_retrieval_scores(retrieval: Any) -> list[dict]:
         payload = _as_dict(item_dict.get("payload"))
         metadata = _as_dict(item_dict.get("metadata"))
 
-        score = (
-            item_dict.get("relevance_score")
-            if item_dict.get("relevance_score") is not None
-            else item_dict.get("score")
-        )
+        score = item_dict.get("relevance_score")
+
+        if score is None:
+            score = item_dict.get("score")
 
         if score is None:
             score = payload.get("relevance_score")
@@ -217,7 +255,6 @@ def _get_retrieval_scores(retrieval: Any) -> list[dict]:
             score = metadata.get("relevance_score")
 
         similarity_score = item_dict.get("similarity_score")
-
         keyword_score = item_dict.get("keyword_score")
 
         chunk_index = (
@@ -230,6 +267,7 @@ def _get_retrieval_scores(retrieval: Any) -> list[dict]:
             item_dict.get("filename")
             or payload.get("filename")
             or metadata.get("filename")
+            or item_dict.get("source")
         )
 
         if any(
@@ -255,8 +293,7 @@ def _get_resolution_status(
     """
     Convert pipeline outcomes into analytics resolution categories.
 
-    Clarification expiration/cancellation and failed or unsupported
-    retrievals must never be counted as answered.
+    Explicit pipeline failures take priority over confidence.
     """
 
     status = (response_status or "").strip().lower()
@@ -280,16 +317,13 @@ def _get_resolution_status(
     if status == "low_confidence":
         return "low_confidence"
 
-    # Only classify confidence when an actual confidence value exists.
-    if confidence is not None and confidence < 0.45:
-        return "low_confidence"
-
     response_dict = _as_dict(response)
 
-    success = response_dict.get("success")
-
-    if success is False:
+    if response_dict.get("success") is False:
         return "unanswered"
+
+    if confidence is not None and confidence < 0.45:
+        return "low_confidence"
 
     answer = response_dict.get("answer")
 
@@ -307,7 +341,7 @@ def _get_resolution_status(
 
 def _record_analytics_safely(**kwargs):
     """
-    Analytics must never interrupt the original M3 query pipeline.
+    Analytics must never interrupt the original query pipeline.
     """
 
     try:
@@ -548,7 +582,6 @@ def ask_documents(request: AskRequest):
         if not isinstance(answer, str):
             answer = None
 
-        # Record the actual interaction without changing its response.
         _record_analytics_safely(
             query=original_query,
             refined_query=refined_query,

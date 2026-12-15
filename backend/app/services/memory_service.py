@@ -13,17 +13,21 @@ DATABASE_PATH = (
     / "conversation_memory.db"
 )
 
+# Only genuine reference words should indicate a possible follow-up.
+# Generic words such as "what", "how", and "this" are deliberately
+# excluded because they also occur in independent questions.
 FOLLOW_UP_MARKERS = {
-    "it", "its", "they", "them", "their", "this", "that",
-    "these", "those", "there", "also", "same", "again",
-    "what", "why", "how", "and", "but"
+    "it", "its", "they", "them", "their",
+    "these", "those", "there", "that",
+    "also", "same", "again", "and", "but"
 }
 
 STOP_WORDS = {
     "the", "is", "a", "an", "of", "to", "in", "on", "for",
     "and", "or", "what", "why", "how", "about", "please",
     "me", "my", "i", "you", "it", "its", "this", "that",
-    "with", "from", "do", "does", "can", "could", "would"
+    "with", "from", "do", "does", "can", "could", "would",
+    "whose", "who", "which", "where", "when"
 }
 
 
@@ -135,7 +139,10 @@ def get_recent_messages(
 
 
 def _tokens(text: str) -> set[str]:
-    words = re.findall(r"\b[a-zA-Z0-9_-]+\b", text.lower())
+    words = re.findall(
+        r"\b[a-zA-Z0-9_-]+\b",
+        text.lower()
+    )
 
     return {
         word for word in words
@@ -143,23 +150,68 @@ def _tokens(text: str) -> set[str]:
     }
 
 
-def is_follow_up(query: str) -> bool:
-    """Identify questions that may depend on earlier context."""
 
-    words = set(re.findall(r"\b[a-zA-Z]+\b", query.lower()))
+def is_follow_up(
+    query: str,
+    history: list[dict] | None = None
+) -> bool:
+    """
+    Identify genuine contextual follow-up questions.
+
+    Supports questions that refer to an earlier ticket or entity
+    while requesting a different field, such as its priority.
+    """
+
+    words = set(
+        re.findall(r"\b[a-zA-Z]+\b", query.lower())
+    )
 
     if not words:
         return False
 
-    if words.intersection(FOLLOW_UP_MARKERS):
+    references_previous_context = bool(
+        words.intersection(FOLLOW_UP_MARKERS)
+    )
+
+    if not references_previous_context:
+        return False
+
+    if history is None:
         return True
 
-    # Very short questions often depend on previous context.
-    if len(words) <= 4:
+    query_tokens = _tokens(query)
+
+    history_text = " ".join(
+        message.get("content", "")
+        for message in history[-8:]
+    )
+
+    history_tokens = _tokens(history_text)
+
+    # A question can refer to the same ticket while asking for
+    # a field that was not mentioned in the previous answer.
+    field_follow_up_terms = {
+        "priority", "urgency", "status", "resolution",
+        "solution", "category", "issue", "problem",
+        "reason", "owner", "department"
+    }
+
+    refers_to_existing_ticket = bool(
+        re.search(r"\bT-\d+\b", history_text, re.IGNORECASE)
+    )
+
+    asks_for_another_field = bool(
+        query_tokens.intersection(field_follow_up_terms)
+    )
+
+    if refers_to_existing_ticket and asks_for_another_field:
         return True
 
-    return False
+    # Reference-only questions such as "What about that?"
+    if not query_tokens:
+        return len(words) <= 4
 
+    return bool(query_tokens.intersection(history_tokens))
 
 def get_relevant_history(
     conversation_id: str,
@@ -167,8 +219,10 @@ def get_relevant_history(
     limit: int = 8
 ) -> list[dict]:
     """
-    Select relevant earlier messages using recent conversation
-    context and simple lexical similarity.
+    Select relevant earlier messages using lexical similarity.
+
+    Recent messages are included automatically only when the
+    current question is a genuine contextual follow-up.
     """
 
     messages = get_recent_messages(
@@ -181,23 +235,34 @@ def get_relevant_history(
 
     query_tokens = _tokens(query)
 
+    # Do not attach the previous conversation to an independent
+    # question simply because it is short.
     if not query_tokens:
-        return messages[-limit:]
+        if is_follow_up(query, messages):
+            return messages[-min(4, limit):]
+
+        return []
 
     scored_messages = []
 
     for index, message in enumerate(messages):
-        message_tokens = _tokens(message["content"])
+        message_tokens = _tokens(
+            message["content"]
+        )
 
-        overlap = len(query_tokens.intersection(message_tokens))
+        overlap = len(
+            query_tokens.intersection(message_tokens)
+        )
 
         # Give more recent messages a small advantage.
         recency_bonus = index / max(len(messages), 1)
 
         score = overlap + recency_bonus
 
-        if score > 0:
-            scored_messages.append((score, index, message))
+        if overlap > 0:
+            scored_messages.append(
+                (score, index, message)
+            )
 
     scored_messages.sort(
         key=lambda item: (item[0], item[1]),
@@ -209,10 +274,14 @@ def get_relevant_history(
         for item in scored_messages[:limit]
     }
 
-    # Keep the recent conversation sequence understandable.
-    if is_follow_up(query):
+    # Include the recent conversational sequence only when
+    # the current query genuinely refers to that conversation.
+    if is_follow_up(query, messages):
         selected_indices.update(
-            range(max(0, len(messages) - 4), len(messages))
+            range(
+                max(0, len(messages) - 4),
+                len(messages)
+            )
         )
 
     return [
@@ -227,11 +296,12 @@ def build_contextualized_query(
     history: list[dict]
 ) -> str:
     """
-    Add relevant previous context to a follow-up question.
-    Leave independent questions unchanged.
+    Add relevant previous context to genuine follow-up questions.
+
+    Independent questions remain unchanged.
     """
 
-    if not history or not is_follow_up(query):
+    if not history or not is_follow_up(query, history):
         return query
 
     context_lines = []
@@ -241,7 +311,9 @@ def build_contextualized_query(
         content = message["content"].strip()
 
         if content:
-            context_lines.append(f"{role}: {content}")
+            context_lines.append(
+                f"{role}: {content}"
+            )
 
     if not context_lines:
         return query

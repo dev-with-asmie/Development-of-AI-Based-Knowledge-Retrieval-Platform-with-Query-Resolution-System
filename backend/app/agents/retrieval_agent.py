@@ -10,6 +10,7 @@ SUPPORTED_QUERY_TYPES = {
     "comparative"
 }
 
+
 DEFAULT_MIN_RELEVANCE_SCORE = 0.20
 
 SEMANTIC_THRESHOLDS = {
@@ -27,22 +28,18 @@ def retrieve_with_agent(
     allowed_filenames: list[str] | None = None
 ) -> dict:
 
-    # Validate query
     if not query or not query.strip():
         raise ValueError("Query cannot be empty.")
 
-    # Validate classification
     if not isinstance(classification, dict):
         raise ValueError("Classification must be a dictionary.")
 
-    # Validate top_k
     if not isinstance(top_k, int) or isinstance(top_k, bool):
         raise ValueError("top_k must be an integer.")
 
     if top_k <= 0 or top_k > 10:
         raise ValueError("top_k must be between 1 and 10.")
 
-    # Validate relevance threshold
     if not isinstance(min_relevance_score, (int, float)):
         raise ValueError("Minimum relevance score must be numeric.")
 
@@ -53,7 +50,6 @@ def retrieve_with_agent(
 
     query_type = classification.get("query_type")
 
-    # Handle ambiguous queries
     if query_type == "ambiguous":
         return {
             "status": "clarification_required",
@@ -64,7 +60,6 @@ def retrieve_with_agent(
             "confidence": 0.0
         }
 
-    # Validate supported query type
     if query_type not in SUPPORTED_QUERY_TYPES:
         raise ValueError(
             f"Unsupported query type: {query_type}"
@@ -72,7 +67,6 @@ def retrieve_with_agent(
 
     semantic_threshold = SEMANTIC_THRESHOLDS[query_type]
 
-    # Retrieve more candidates before filtering
     retrieved_chunks = retrieve_relevant_chunks(
         query=query.strip(),
         top_k=top_k * 3,
@@ -88,36 +82,50 @@ def retrieve_with_agent(
         )
 
         similarity_score = result.get("similarity_score")
+        keyword_score = float(
+            result.get("keyword_score") or 0.0
+        )
+        filename_score = float(
+            result.get("filename_score") or 0.0
+        )
 
-        # Apply minimum relevance threshold
+        # First apply the combined relevance threshold.
         if relevance_score < min_relevance_score:
             continue
 
-        # Apply semantic threshold when a semantic score exists.
-        # Structured CSV records may not have a similarity score,
-        # so they are evaluated using their relevance score.
+        # Do not reject a chunk solely because its vector
+        # similarity is low when its content or filename
+        # has strong keyword relevance.
         if similarity_score is not None:
             similarity_score = float(similarity_score)
 
-            if similarity_score < semantic_threshold:
+            has_strong_lexical_match = (
+                keyword_score >= 0.30
+                or filename_score >= 0.50
+            )
+
+            if (
+                similarity_score < semantic_threshold
+                and not has_strong_lexical_match
+            ):
                 continue
 
-        filename = result.get("filename") or result.get("source")
+        filename = (
+            result.get("filename")
+            or result.get("source")
+        )
 
         normalized_result = {
             "rank": len(results) + 1,
-
-            # Both fields are retained for compatibility.
             "filename": filename,
             "source": filename,
-
             "chunk_index": result.get("chunk_index"),
             "text": result.get("text", ""),
-
+            "domain": result.get("domain", "Unclassified"),
             "similarity_score": similarity_score,
-            "keyword_score": result.get("keyword_score", 0.0),
+            "keyword_score": keyword_score,
+            "filename_score": filename_score,
             "relevance_score": relevance_score,
-
             "matched_records": result.get("matched_records", 0)
         }
 
@@ -126,15 +134,14 @@ def retrieve_with_agent(
         if len(results) >= top_k:
             break
 
-    # Calculate average retrieval confidence
     if results:
         confidence = sum(
-            item["relevance_score"] for item in results
+            item["relevance_score"]
+            for item in results
         ) / len(results)
     else:
         confidence = 0.0
 
-    # Return retrieval result
     return {
         "status": (
             "retrieved"

@@ -7,7 +7,11 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Distance,
     VectorParams,
-    PointStruct
+    PointStruct,
+    Filter,
+    FieldCondition,
+    MatchValue,
+    Range,
 )
 
 
@@ -58,10 +62,15 @@ def create_collection():
 def store_embeddings(
     filename: str,
     chunks: list[str],
-    embeddings: list[list[float]]
+    embeddings: list[list[float]],
+    domain: str = "Unclassified"
 ) -> int:
     """
-    Store document chunks and their embeddings in Qdrant.
+    Store document chunks, embeddings and metadata in Qdrant.
+
+    Existing chunks are updated using deterministic point IDs.
+    Obsolete chunks belonging to this filename are removed
+    only after the new chunks have been successfully upserted.
     """
 
     if len(chunks) != len(embeddings):
@@ -70,7 +79,9 @@ def store_embeddings(
         )
 
     if not chunks:
-        return 0
+        raise ValueError(
+            "Cannot ingest a document without extracted text chunks."
+        )
 
     if any(len(vector) != VECTOR_SIZE for vector in embeddings):
         raise ValueError(
@@ -80,6 +91,8 @@ def store_embeddings(
     client = get_qdrant_client()
 
     create_collection()
+
+    normalized_domain = domain or "Unclassified"
 
     points = []
 
@@ -100,14 +113,38 @@ def store_embeddings(
                 payload={
                     "filename": filename,
                     "chunk_index": index,
-                    "text": chunk
+                    "text": chunk,
+                    "domain": normalized_domain,
                 }
             )
         )
 
+    # First, insert or update all current chunks.
     client.upsert(
         collection_name=COLLECTION_NAME,
         points=points,
+        wait=True
+    )
+
+    # Then remove obsolete chunks belonging only to this file.
+    # Example: if the document previously had 20 chunks and
+    # now has 15, remove only its old chunks numbered 15–19.
+    stale_chunks_filter = Filter(
+        must=[
+            FieldCondition(
+                key="filename",
+                match=MatchValue(value=filename)
+            ),
+            FieldCondition(
+                key="chunk_index",
+                range=Range(gte=len(chunks))
+            ),
+        ]
+    )
+
+    client.delete(
+        collection_name=COLLECTION_NAME,
+        points_selector=stale_chunks_filter,
         wait=True
     )
 

@@ -9,23 +9,22 @@ from backend.app.services.qdrant_service import (
 def ingest_document(stored_filename: str) -> dict:
     """
     Complete document ingestion pipeline:
-    Extract → Clean → Chunk → Embed → Store in Qdrant.
+    Extract -> Clean -> Classify -> Chunk -> Embed -> Store.
     """
 
-    # Step 1: Process the document
     result = process_document(stored_filename)
 
-    # Step 2: Store embeddings in Qdrant
     vectors_stored = store_embeddings(
         filename=result["filename"],
         chunks=result["chunks"],
-        embeddings=result["embeddings"]
+        embeddings=result["embeddings"],
+        domain=result.get("domain", "Unclassified")
     )
 
-    # Step 3: Return ingestion statistics
     return {
         "success": True,
         "filename": result["filename"],
+        "domain": result.get("domain", "Unclassified"),
         "total_characters": result["total_characters"],
         "total_chunks": result["total_chunks"],
         "embedding_dimensions": result["embedding_dimensions"],

@@ -59,14 +59,15 @@ function formatHeader(header) {
 }
 
 // Keep generated answers readable even when the model returns Markdown.
+// Keep generated answers readable even when the model returns Markdown.
 function cleanGeneratedAnswer(value) {
   return String(value || '')
     .replace(/```[a-zA-Z0-9_-]*\n?/g, '')
     .replace(/```/g, '')
-    .replace(/^\\s{0,3}#{1,6}\\s*/gm, '')
-    .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/__(.*?)__/g, '$1')
-    .replace(/^\\s*[-*]\\s+/gm, '• ')
+    .replace(/^\s*[-*]\s+/gm, '• ')
     .trim()
 }
 
@@ -147,6 +148,7 @@ function getBadgeStyle(type, value) {
 // --------------------------------------------------
 // MAIN APPLICATION
 // --------------------------------------------------
+
 
 function AnalyticsDashboard() {
   const [days, setDays] = useState('30');
@@ -283,51 +285,101 @@ function AnalyticsDashboard() {
     const value = String(status || '').toLowerCase();
 
     if (value.includes('answered') || value.includes('generated')) {
-      return 'bg-green-100 text-green-700';
+      return 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/20';
     }
 
     if (value.includes('unanswered') || value.includes('failed')) {
-      return 'bg-red-100 text-red-700';
+      return 'bg-rose-500/15 text-rose-400 ring-1 ring-rose-500/20';
     }
 
     if (value.includes('low') || value.includes('clarification')) {
-      return 'bg-amber-100 text-amber-700';
+      return 'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/20';
     }
 
-    return 'bg-slate-100 text-slate-700';
+    return 'bg-slate-700/60 text-slate-300 ring-1 ring-slate-600/40';
   };
 
-  const MetricCard = ({ title, value, subtitle }) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <p className="text-sm font-medium text-slate-500">{title}</p>
-      <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
-      {subtitle && <p className="mt-1 text-xs text-slate-400">{subtitle}</p>}
-    </div>
-  );
+  const cardStyle =
+    'rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:border-slate-700';
+
+  const headingStyle = 'font-semibold text-slate-100';
+  const mutedStyle = 'text-sm text-slate-400';
+
+  const controlStyle =
+    'rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20';
+
+  const MetricCard = ({ title, value, subtitle }) => {
+    const accents = {
+      'Total Queries': 'from-cyan-400 to-blue-500',
+      'Answered Queries': 'from-emerald-400 to-teal-500',
+      'Unanswered Queries': 'from-rose-400 to-pink-500',
+      'Low Confidence': 'from-amber-400 to-orange-500',
+      'Clarifications Required': 'from-violet-400 to-purple-500',
+      'Average Confidence': 'from-blue-400 to-indigo-500',
+      'Average Response Time': 'from-fuchsia-400 to-pink-500',
+      'Potential Knowledge Gaps': 'from-orange-400 to-red-500',
+    };
+
+    return (
+      <div className={`${cardStyle} relative overflow-hidden`}>
+        <div
+          className={`absolute left-0 top-0 h-1 w-full bg-gradient-to-r ${
+            accents[title] || 'from-cyan-400 to-blue-500'
+          }`}
+        />
+        <p className="text-sm font-medium text-slate-400">{title}</p>
+        <p className="mt-3 text-3xl font-bold tracking-tight text-white">
+          {value}
+        </p>
+        {subtitle && (
+          <p className="mt-2 text-xs text-slate-500">{subtitle}</p>
+        )}
+      </div>
+    );
+  };
 
   const Distribution = ({ title, data, max }) => (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="mb-4 font-semibold text-slate-800">{title}</h3>
+    <div className={cardStyle}>
+      <h3 className={`mb-5 ${headingStyle}`}>{title}</h3>
+
       {Object.keys(data).length === 0 ? (
-        <p className="text-sm text-slate-400">No data available yet.</p>
+        <p className="text-sm text-slate-500">No data available yet.</p>
       ) : (
-        <div className="space-y-4">
-          {Object.entries(data).map(([label, value]) => (
-            <div key={label}>
-              <div className="mb-1 flex justify-between gap-3 text-sm">
-                <span className="truncate text-slate-600">{label}</span>
-                <span className="font-medium text-slate-800">{value}</span>
+        <div className="space-y-5">
+          {Object.entries(data).map(([label, value], index) => {
+            const gradients = [
+              'from-cyan-400 to-blue-500',
+              'from-violet-400 to-purple-500',
+              'from-emerald-400 to-teal-500',
+              'from-pink-400 to-rose-500',
+              'from-amber-400 to-orange-500',
+            ];
+
+            return (
+              <div key={label}>
+                <div className="mb-2 flex justify-between gap-3 text-sm">
+                  <span className="truncate text-slate-300">{label}</span>
+                  <span className="font-semibold tabular-nums text-white">
+                    {value}
+                  </span>
+                </div>
+
+                <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full rounded-full bg-gradient-to-r ${
+                      gradients[index % gradients.length]
+                    } transition-all duration-500`}
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (Number(value) / max) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full rounded-full bg-indigo-500"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (Number(value) / max) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -335,36 +387,49 @@ function AnalyticsDashboard() {
 
   if (loading) {
     return (
-      <div className="flex min-h-64 items-center justify-center gap-3 text-slate-500">
-        <Loader2 className="h-5 w-5 animate-spin" />
+      <div className="flex min-h-64 items-center justify-center gap-3 rounded-2xl bg-[#0b1120] text-slate-300">
+        <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
         Loading analytics...
       </div>
     );
   }
 
   return (
-    <div className="analytics-theme min-h-full space-y-6 rounded-2xl p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="analytics-theme min-h-full space-y-6 rounded-2xl bg-[#0b1120] p-5 text-slate-200 md:p-7">
+
+      {/* HEADER */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900">
+          <div className="mb-2 flex items-center gap-2">
+            <div className="rounded-lg bg-cyan-500/10 p-2">
+              <Activity className="h-5 w-5 text-cyan-400" />
+            </div>
+            <span className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+              Performance Center
+            </span>
+          </div>
+
+          <h2 className="text-3xl font-bold tracking-tight text-white">
             Query Analytics
           </h2>
-          <p className="mt-1 text-sm text-slate-500">
+
+          <p className="mt-2 text-sm text-slate-400">
             Monitor query activity, response quality and potential knowledge gaps.
           </p>
         </div>
 
         <button
           onClick={() => setRefreshKey((value) => value + 1)}
-          className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-cyan-500/50 hover:bg-slate-800 hover:text-cyan-300"
         >
           <Activity className="h-4 w-4" />
           Refresh
         </button>
       </div>
 
+      {/* ERROR */}
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
           {error}
           <button
             onClick={() => setRefreshKey((value) => value + 1)}
@@ -375,106 +440,150 @@ function AnalyticsDashboard() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        <select
-          value={days}
-          onChange={(event) => setDays(event.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        >
-          <option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option>
-          <option value="90">Last 90 days</option>
-        </select>
+      {/* FILTERS */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 shadow-lg shadow-black/10">
+        <div className="mb-3 flex items-center gap-2">
+          <Filter className="h-4 w-4 text-cyan-400" />
+          <span className="text-sm font-semibold text-slate-200">
+            Filter Analytics
+          </span>
+        </div>
 
-        <input
-          value={domain}
-          onChange={(event) => setDomain(event.target.value)}
-          placeholder="Filter by domain"
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        />
+        <div className="flex flex-wrap gap-3">
+          <select
+            value={days}
+            onChange={(event) => setDays(event.target.value)}
+            className={controlStyle}
+          >
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+          </select>
 
-        <select
-          value={queryType}
-          onChange={(event) => setQueryType(event.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        >
-          <option value="">All query types</option>
-          <option value="factual">Factual</option>
-          <option value="procedural">Procedural</option>
-          <option value="comparative">Comparative</option>
-          <option value="ambiguous">Ambiguous</option>
-          <option value="multi_part">Multi-part</option>
-        </select>
+          <input
+            value={domain}
+            onChange={(event) => setDomain(event.target.value)}
+            placeholder="Filter by domain"
+            className={controlStyle}
+          />
 
-        <select
-          value={resolutionStatus}
-          onChange={(event) => setResolutionStatus(event.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        >
-          <option value="">All resolution statuses</option>
-          <option value="answered">Answered</option>
-          <option value="unanswered">Unanswered</option>
-          <option value="low_confidence">Low confidence</option>
-        </select>
+          <select
+            value={queryType}
+            onChange={(event) => setQueryType(event.target.value)}
+            className={controlStyle}
+          >
+            <option value="">All query types</option>
+            <option value="factual">Factual</option>
+            <option value="procedural">Procedural</option>
+            <option value="comparative">Comparative</option>
+            <option value="ambiguous">Ambiguous</option>
+            <option value="multi_part">Multi-part</option>
+          </select>
 
-        <select
-          value={confidenceLevel}
-          onChange={(event) => setConfidenceLevel(event.target.value)}
-          className="rounded-lg border border-slate-200 px-3 py-2 text-sm"
-        >
-          <option value="">All confidence levels</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
+          <select
+            value={resolutionStatus}
+            onChange={(event) => setResolutionStatus(event.target.value)}
+            className={controlStyle}
+          >
+            <option value="">All resolution statuses</option>
+            <option value="answered">Answered</option>
+            <option value="unanswered">Unanswered</option>
+            <option value="low_confidence">Low confidence</option>
+          </select>
+
+          <select
+            value={confidenceLevel}
+            onChange={(event) => setConfidenceLevel(event.target.value)}
+            className={controlStyle}
+          >
+            <option value="">All confidence levels</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard title="Total Queries" value={total} />
-        <MetricCard title="Answered Queries" value={answered} />
-        <MetricCard title="Unanswered Queries" value={unanswered} />
-        <MetricCard title="Low Confidence" value={lowConfidence} />
-        <MetricCard title="Clarifications Required" value={clarifications} />
-        <MetricCard
-          title="Average Confidence"
-          value={displayConfidence(averageConfidence)}
-        />
-        <MetricCard
-          title="Average Response Time"
-          value={
-            averageResponseTime === null || averageResponseTime === undefined
-              ? 'N/A'
-              : `${Number(averageResponseTime).toFixed(1)} ms`
-          }
-        />
-        <MetricCard
-          title="Potential Knowledge Gaps"
-          value={gaps.length}
-          subtitle="Patterns returned by the gap detection endpoint"
-        />
+      {/* METRIC CARDS */}
+      <div>
+        <div className="mb-4 flex items-center gap-2">
+          <div className="h-5 w-1 rounded-full bg-cyan-400" />
+          <h3 className="text-lg font-semibold text-white">
+            System Overview
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricCard title="Total Queries" value={total} />
+          <MetricCard title="Answered Queries" value={answered} />
+          <MetricCard title="Unanswered Queries" value={unanswered} />
+          <MetricCard title="Low Confidence" value={lowConfidence} />
+          <MetricCard title="Clarifications Required" value={clarifications} />
+
+          <MetricCard
+            title="Average Confidence"
+            value={displayConfidence(averageConfidence)}
+          />
+
+          <MetricCard
+            title="Average Response Time"
+            value={
+              averageResponseTime === null || averageResponseTime === undefined
+                ? 'N/A'
+                : `${Number(averageResponseTime).toFixed(1)} ms`
+            }
+          />
+
+          <MetricCard
+            title="Potential Knowledge Gaps"
+            value={gaps.length}
+            subtitle="Patterns returned by the gap detection endpoint"
+          />
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        <Distribution
-          title="Queries by Domain"
-          data={domainCounts}
-          max={maxDomain}
-        />
-        <Distribution
-          title="Queries by Type"
-          data={typeCounts}
-          max={maxType}
-        />
+      {/* DISTRIBUTIONS */}
+      <div>
+        <div className="mb-4 flex items-center gap-2">
+          <div className="h-5 w-1 rounded-full bg-violet-400" />
+          <h3 className="text-lg font-semibold text-white">
+            Query Distribution
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+          <Distribution
+            title="Queries by Domain"
+            data={domainCounts}
+            max={maxDomain}
+          />
+
+          <Distribution
+            title="Queries by Type"
+            data={typeCounts}
+            max={maxType}
+          />
+        </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 font-semibold text-slate-800">
-          Daily Query Activity
-        </h3>
+      {/* DAILY ACTIVITY */}
+      <div className={cardStyle}>
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <h3 className={headingStyle}>Daily Query Activity</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Number of queries recorded each day
+            </p>
+          </div>
+          <Activity className="h-5 w-5 text-cyan-400" />
+        </div>
+
         {Object.keys(dailyCounts).length === 0 ? (
-          <p className="text-sm text-slate-400">No daily activity recorded yet.</p>
+          <p className="text-sm text-slate-500">
+            No daily activity recorded yet.
+          </p>
         ) : (
-          <div className="flex min-h-44 items-end gap-3 overflow-x-auto">
+          <div className="flex min-h-48 items-end gap-3 overflow-x-auto border-b border-slate-800 pb-3">
             {Object.entries(dailyCounts)
               .sort(([a], [b]) => a.localeCompare(b))
               .map(([date, count]) => (
@@ -482,14 +591,21 @@ function AnalyticsDashboard() {
                   key={date}
                   className="flex min-w-10 flex-1 flex-col items-center gap-2"
                 >
-                  <span className="text-xs text-slate-500">{count}</span>
+                  <span className="text-xs font-medium text-slate-300">
+                    {count}
+                  </span>
+
                   <div
-                    className="w-full max-w-12 rounded-t-md bg-indigo-500"
+                    className="w-full max-w-12 rounded-t-lg bg-gradient-to-t from-blue-600 to-cyan-400 shadow-lg shadow-cyan-500/10 transition-all duration-500"
                     style={{
-                      height: `${Math.max(5, (Number(count) / maxDaily) * 120)}px`,
+                      height: `${Math.max(
+                        5,
+                        (Number(count) / maxDaily) * 130
+                      )}px`,
                     }}
                   />
-                  <span className="text-center text-[10px] text-slate-400">
+
+                  <span className="text-center text-[10px] text-slate-500">
                     {date.slice(5)}
                   </span>
                 </div>
@@ -498,42 +614,72 @@ function AnalyticsDashboard() {
         )}
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 font-semibold text-slate-800">
-          Potential Knowledge Gaps
-        </h3>
+      {/* KNOWLEDGE GAPS */}
+      <div className={cardStyle}>
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <h3 className={headingStyle}>Potential Knowledge Gaps</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Repeated unsupported or low-confidence query patterns
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-orange-500/10 p-2">
+            <BrainCircuit className="h-5 w-5 text-orange-400" />
+          </div>
+        </div>
 
         {gaps.length === 0 ? (
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-500">
             No potential knowledge gaps detected for this period.
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b bg-slate-50 text-slate-500">
+            <table className="w-full min-w-[750px] text-left text-sm">
+              <thead className="border-b border-slate-700 bg-slate-800/60 text-slate-400">
                 <tr>
-                  <th className="p-3">Query / Topic</th>
-                  <th className="p-3">Domain</th>
-                  <th className="p-3">Occurrences</th>
-                  <th className="p-3">Confidence</th>
+                  <th className="rounded-l-lg p-3 font-semibold">
+                    Representative Query
+                  </th>
+                  <th className="p-3 font-semibold">Domain</th>
+                  <th className="p-3 font-semibold">Issue Type</th>
+                  <th className="p-3 font-semibold">Occurrences</th>
+                  <th className="rounded-r-lg p-3 font-semibold">Statuses</th>
                 </tr>
               </thead>
+
               <tbody>
                 {gaps.map((gap, index) => (
-                  <tr key={gap.id || gap.query || index} className="border-b last:border-0">
-                    <td className="max-w-xs p-3 text-slate-700">
-                      {displayValue(gap.query || gap.topic || gap.normalized_query)}
+                  <tr
+                    key={gap.event_ids?.[0] || index}
+                    className="border-b border-slate-800 transition hover:bg-slate-800/50"
+                  >
+                    <td className="max-w-md p-3 leading-6 text-slate-200">
+                      {gap.representative_query || 'N/A'}
                     </td>
-                    <td className="p-3">{displayValue(gap.domain)}</td>
-                    <td className="p-3">
-                      {displayValue(
-                        gap.repetition_count ??
-                        gap.occurrences ??
-                        gap.count
-                      )}
+
+                    <td className="p-3 text-slate-300">
+                      {gap.domain || 'Unclassified'}
                     </td>
+
                     <td className="p-3">
-                      {displayConfidence(gap.average_confidence ?? gap.confidence)}
+                      <span className="rounded-md bg-violet-500/10 px-2 py-1 text-xs text-violet-300">
+                        {String(gap.issue_type || 'N/A').replaceAll('_', ' ')}
+                      </span>
+                    </td>
+
+                    <td className="p-3 font-semibold text-cyan-300">
+                      {gap.occurrences ?? 0}
+                    </td>
+
+                    <td className="p-3 text-xs text-slate-400">
+                      {Array.isArray(gap.statuses)
+                        ? gap.statuses
+                            .map((status) =>
+                              String(status).replaceAll('_', ' ')
+                            )
+                            .join(', ')
+                        : 'N/A'}
                     </td>
                   </tr>
                 ))}
@@ -541,59 +687,87 @@ function AnalyticsDashboard() {
             </table>
           </div>
         )}
-        <p className="mt-3 text-xs text-slate-400">
+
+        <p className="mt-4 border-t border-slate-800 pt-3 text-xs text-slate-500">
           Gap patterns are based on the backend's recorded repeated unsupported or low-confidence queries.
         </p>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="mb-4 font-semibold text-slate-800">
-          Recent Query History
-        </h3>
+      {/* RECENT QUERY HISTORY */}
+      <div className={cardStyle}>
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <h3 className={headingStyle}>Recent Query History</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Recorded query activity and response performance
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-cyan-500/10 p-2">
+            <Database className="h-5 w-5 text-cyan-400" />
+          </div>
+        </div>
 
         {events.length === 0 ? (
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-500">
             No query events found for the selected filters.
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
-              <thead className="border-b bg-slate-50 text-slate-500">
+            <table className="w-full min-w-[950px] text-left text-sm">
+              <thead className="border-b border-slate-700 bg-slate-800/60 text-slate-400">
                 <tr>
-                  <th className="p-3">Time</th>
-                  <th className="p-3">Query</th>
-                  <th className="p-3">Domain</th>
-                  <th className="p-3">Type</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Confidence</th>
-                  <th className="p-3">Response Time</th>
+                  <th className="rounded-l-lg p-3 font-semibold">Time</th>
+                  <th className="p-3 font-semibold">Query</th>
+                  <th className="p-3 font-semibold">Domain</th>
+                  <th className="p-3 font-semibold">Type</th>
+                  <th className="p-3 font-semibold">Status</th>
+                  <th className="p-3 font-semibold">Confidence</th>
+                  <th className="rounded-r-lg p-3 font-semibold">
+                    Response Time
+                  </th>
                 </tr>
               </thead>
+
               <tbody>
                 {events.map((item, index) => (
                   <tr
                     key={item.event_id || item.id || index}
-                    className="border-b last:border-0"
+                    className="border-b border-slate-800 transition hover:bg-slate-800/50"
                   >
-                    <td className="whitespace-nowrap p-3 text-slate-500">
+                    <td className="whitespace-nowrap p-3 text-xs text-slate-400">
                       {formatDate(item.timestamp)}
                     </td>
-                    <td className="max-w-xs p-3 text-slate-700">
+
+                    <td className="max-w-xs p-3 text-slate-200">
                       <span className="line-clamp-2">
                         {displayValue(item.query)}
                       </span>
                     </td>
-                    <td className="p-3">{displayValue(item.domain)}</td>
-                    <td className="p-3">{displayValue(item.query_type)}</td>
+
+                    <td className="p-3 text-slate-300">
+                      {displayValue(item.domain)}
+                    </td>
+
+                    <td className="p-3 text-slate-300">
+                      {displayValue(item.query_type)}
+                    </td>
+
                     <td className="p-3">
-                      <span className={`rounded-full px-2 py-1 text-xs ${getStatusStyle(item.resolution_status)}`}>
+                      <span
+                        className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${getStatusStyle(
+                          item.resolution_status
+                        )}`}
+                      >
                         {displayValue(item.resolution_status)}
                       </span>
                     </td>
-                    <td className="p-3">
+
+                    <td className="p-3 font-medium text-slate-300">
                       {displayConfidence(item.confidence)}
                     </td>
-                    <td className="p-3">
+
+                    <td className="whitespace-nowrap p-3 text-slate-400">
                       {item.response_time_ms == null
                         ? '—'
                         : `${item.response_time_ms} ms`}
@@ -604,6 +778,12 @@ function AnalyticsDashboard() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* FOOTER */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4 text-xs text-slate-500">
+        <span>Nexus AI · Knowledge Retrieval Analytics</span>
+        <span>Analytics data is retrieved from the backend.</span>
       </div>
     </div>
   );
@@ -2331,9 +2511,13 @@ function App() {
       >
         <div className="flex h-20 items-center justify-between border-b border-slate-800 px-6">
           <div className="flex items-center gap-3">
-            <div className="rounded-xl bg-violet-600 p-2">
-              <Sparkles size={20} />
-            </div>
+            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl">
+            <img
+            src="/NexusAI-logo.png"
+            alt="Nexus AI Logo"
+            className="h-full w-full object-contain"
+            />
+           </div>
 
             <div>
               <p className="font-semibold tracking-tight">
