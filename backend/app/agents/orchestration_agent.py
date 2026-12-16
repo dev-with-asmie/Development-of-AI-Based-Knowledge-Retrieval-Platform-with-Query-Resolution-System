@@ -1,5 +1,6 @@
 
 import uuid
+import time
 
 from backend.app.agents.query_understanding_agent import classify_query
 from backend.app.agents.clarification_agent import generate_clarification
@@ -218,7 +219,10 @@ def process_query(
             },
         }
 
+    
     # STEP 3: Retrieve using contextualized query.
+    retrieval_start = time.perf_counter()
+
     retrieval = retrieve_with_agent(
         query=refined_query,
         classification=classification,
@@ -226,21 +230,27 @@ def process_query(
         allowed_filenames=allowed_filenames,
     )
 
+    retrieval_time_ms = round(
+        (time.perf_counter() - retrieval_start) * 1000,
+        2,
+    )
+
     # STEP 4: Generate using the actual question.
+    generation_start = time.perf_counter()
+
     response = generate_response(
         query=response_query,
         retrieval_result=retrieval,
         generator=response_generator,
     )
 
-    answer = response.get("answer")
+    generation_time_ms = round(
+        (time.perf_counter() - generation_start) * 1000,
+        2,
+    )
 
-    if answer:
-        add_message(
-            conversation_id,
-            "assistant",
-            answer,
-        )
+    response["retrieval_time_ms"] = retrieval_time_ms
+    response["generation_time_ms"] = generation_time_ms
 
     # STEP 5: Complete pending clarification after processing.
     if pending is not None:

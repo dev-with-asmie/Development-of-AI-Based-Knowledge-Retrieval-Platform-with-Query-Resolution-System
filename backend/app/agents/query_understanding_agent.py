@@ -74,7 +74,7 @@ FACTUAL_PATTERNS = [
     r"\bdefine\b",
     r"\bmeaning\b",
     r"\bgive me\b",
-    r"\btell me\b",
+    r"\btell me\b(?!(?:\s+more|\s+about\s+(?:it|this))\b)", 
     r"\bexplain\b",
     r"\breason\b",
     r"\bcause\b",
@@ -118,6 +118,7 @@ AMBIGUOUS_PHRASES = {
     "any update",
     "more details",
     "help me",
+    "tell me about the issue", 
 }
 
 

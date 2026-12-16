@@ -6,10 +6,12 @@ from backend.app.services.retrieval_service import (
 
 ACADEMIC_FILE = "26ef2860127046bab62f4a2926ed0a5c.txt"
 NETWORKING_FILE = "74646933dc2e4f0f8d806aab5c3eb47b.txt"
+IT_SUPPORT_FILE = "7b06e2c8a82e404080647580361ee399.csv"
 
 ALLOWED_FILES = [
     ACADEMIC_FILE,
     NETWORKING_FILE,
+    IT_SUPPORT_FILE,
 ]
 
 TEST_CASES = [
@@ -73,7 +75,14 @@ TEST_CASES = [
         "expected_file": NETWORKING_FILE,
         "expected_chunk": 2,
     },
+        {
+        "domain": "IT Support",
+        "question": "What is the status of ticket T-503?",
+        "expected_file": IT_SUPPORT_FILE,
+        "expected_chunk": 1,
+    },
 ]
+   
 
 def run_retrieval_evaluation() -> dict:
     """Run exact chunk-level Hit@K evaluation against the current Qdrant index."""
