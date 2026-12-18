@@ -312,7 +312,7 @@ function AnalyticsDashboard() {
     const accents = {
       'Total Queries': 'from-cyan-400 to-blue-500',
       'Answered Queries': 'from-emerald-400 to-teal-500',
-      'Unanswered Queries': 'from-rose-400 to-pink-500',
+      'Unanswered Queries': 'from-red-500 to-rose-600',
       'Low Confidence': 'from-amber-400 to-orange-500',
       'Clarifications Required': 'from-violet-400 to-purple-500',
       'Average Confidence': 'from-blue-400 to-indigo-500',
