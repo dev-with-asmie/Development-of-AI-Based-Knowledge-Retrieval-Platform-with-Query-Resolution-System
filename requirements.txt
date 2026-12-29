@@ -8,3 +8,7 @@ qdrant-client
 cryptography
 google-genai
 python-dotenv
+langchain-text-splitters
+
+deep-translator
+gTTS

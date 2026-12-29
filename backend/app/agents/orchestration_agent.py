@@ -1,9 +1,10 @@
 
+import re
 import uuid
 import time
 
 from backend.app.agents.query_understanding_agent import classify_query
-from backend.app.agents.clarification_agent import generate_clarification
+from backend.app.agents.clarification_agent import generate_clarification, suggest_options, kinds_of
 from backend.app.agents.retrieval_agent import retrieve_with_agent
 from backend.app.agents.response_generation_agent import generate_response
 
@@ -146,6 +147,22 @@ def process_query(
         response_query = normalized_query
 
     # STEP 2: Clarification handling.
+    if clarification_was_used:
+        # One clarification round only, so the user is never stuck in a loop.
+        if classification.get("query_type") == "ambiguous":
+            classification = {**classification, "query_type": "factual"}
+        classification = {**classification, "requires_clarification": False}
+    else:
+        # Only vague questions cost an extra model call; clear ones go straight to retrieval.
+        words = re.findall(r"\w+", normalized_query.lower())
+        unclear = bool({"it", "this", "that", "these", "those", "they", "thing", "stuff"} & set(words)) and not history
+        if classification.get("requires_clarification") or len(words) <= 5 or unclear or kinds_of(normalized_query):
+            ambiguous = bool(suggest_options(refined_query))
+            query_type = "ambiguous" if ambiguous else classification.get("query_type")
+            if query_type == "ambiguous" and not ambiguous:
+                query_type = "factual"
+            classification = {**classification, "query_type": query_type, "requires_clarification": ambiguous}
+
     if classification.get("requires_clarification", False):
         clarification = generate_clarification(
             query=refined_query,

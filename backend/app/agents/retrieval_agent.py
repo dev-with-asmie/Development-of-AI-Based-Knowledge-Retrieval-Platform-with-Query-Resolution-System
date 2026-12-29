@@ -134,6 +134,13 @@ def retrieve_with_agent(
         if len(results) >= top_k:
             break
 
+    # Nothing passed the score cut-offs: let the answer agent judge the closest passages.
+    if not results:
+        results = [
+            {**chunk, "rank": n, "source": chunk.get("filename")}
+            for n, chunk in enumerate(retrieved_chunks[:3], 1)
+        ]
+
     if results:
         confidence = sum(
             item["relevance_score"]

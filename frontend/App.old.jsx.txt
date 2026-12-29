@@ -8,12 +8,12 @@ import {
   Server, BrainCircuit, Filter, Copy, Check, Mic, Volume2, VolumeX, Square
 } from 'lucide-react'
 
-const API_URL = 'http://127.0.0.1:8001'
+import ChatPage from './ChatPage.jsx'
+const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8001'
 
 const navigation = [
   { name: 'Overview', icon: LayoutDashboard },
-  { name: 'Knowledge Base', icon: Files },
-  { name: 'Ask Documents', icon: MessageSquare },
+  { name: 'AI Chat', icon: MessageSquare },
   { name: 'Retrieval Explorer', icon: Search },
   { name: 'Evaluation', icon: Activity },
   { name: 'Analytics', icon: Activity },
@@ -1576,6 +1576,10 @@ function App() {
     return <AnalyticsDashboard />;
    }
 
+    if (['AI Chat', 'Ask Documents', 'Knowledge Base'].includes(activePage)) {
+      return <ChatPage apiUrl={API_URL} />
+    }
+
     if (activePage === 'Knowledge Base') {
       return (
         <div className="min-h-full space-y-6 rounded-2xl bg-slate-950 p-5 text-slate-100">
@@ -2338,6 +2342,7 @@ function App() {
               Upload your documents, ask questions in natural language, and explore the evidence behind every response.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
+              <button onClick={() => navigateTo('AI Chat')} className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950"><MessageSquare size={16} /> AI Chat</button>
               <button
                 onClick={() => navigateTo('Ask Documents')}
                 className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-950/30 transition hover:bg-violet-500"

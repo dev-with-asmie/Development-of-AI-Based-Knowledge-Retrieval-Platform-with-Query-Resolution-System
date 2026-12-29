@@ -478,13 +478,13 @@ def _generate_with_gemini(prompt: str) -> str:
 
     client = genai.Client(
         api_key=api_key,
-        http_options={"timeout": 90000},
+        http_options={"timeout": 30000},
     )
 
     interaction = client.interactions.create(
         model=model_name,
         input=prompt,
-        timeout=90,
+        timeout=30,
     )
 
     answer = interaction.output_text
