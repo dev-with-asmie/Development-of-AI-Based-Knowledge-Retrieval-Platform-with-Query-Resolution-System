@@ -1,277 +1,422 @@
-# AI-Based Knowledge Retrieval Platform with Query Resolution System
 
-## 1. Project Overview
+# Nexus AI – AI-Based Knowledge Retrieval Platform with Query Resolution System
 
-The **AI-Based Knowledge Retrieval Platform with Query Resolution System** is a document-based knowledge retrieval application built using a Retrieval-Augmented Generation (RAG) approach.
+Nexus AI is an intelligent, document-based knowledge retrieval platform designed to help users find accurate information from uploaded documents through natural-language queries.
 
-Users can upload knowledge documents, process their content into searchable chunks, and ask natural-language questions. The backend classifies incoming queries, retrieves relevant evidence from the knowledge base, handles ambiguous questions through clarification, and attempts to generate grounded answers using Google Gemini.
+The platform combines semantic search, hybrid retrieval, multi-agent query processing, conversation memory, and evidence-based response generation to provide relevant answers with greater transparency and context awareness.
 
-The application includes a React frontend, a FastAPI backend, a Sentence Transformers embedding model, and a local Qdrant vector database.
+## Project Overview
 
-## 2. Implemented Features
+Information is often distributed across multiple documents, making it difficult and time-consuming to locate relevant details. Traditional keyword-based search may fail to understand the meaning behind a query, while generic chatbots may generate answers without sufficient supporting evidence.
 
-### Document ingestion and retrieval
-- Upload and validate PDF, DOCX, TXT, and CSV documents.
-- Extract and clean text from supported document formats.
-- Split text into overlapping chunks using a native Python chunking implementation.
-- Generate 384-dimensional embeddings using Sentence Transformers (`all-MiniLM-L6-v2`).
-- Store document chunk embeddings and metadata in a local Qdrant collection.
-- Retrieve relevant chunks using vector similarity and the project's retrieval logic.
-- Support document-filtered retrieval and structured CSV/ticket-aware retrieval.
+Nexus AI addresses these challenges by allowing users to upload documents, ask questions in natural language, and receive context-aware answers grounded in retrieved document content.
 
-### Query resolution and multi-agent workflow
-- **Query Understanding Agent:** normalizes queries, classifies query intent, and identifies queries that may need clarification.
-- **Clarification Agent:** detects ambiguous or incomplete questions and prepares clarification prompts.
-- **Retrieval Agent:** invokes the existing retrieval service and filters retrieved evidence for relevance.
-- **Response Generation Agent:** prepares grounded responses from retrieved evidence using Google Gemini and validates returned source references.
-- **Orchestration Agent:** coordinates query understanding, clarification, retrieval, and response generation in sequence.
-- Expose the orchestration workflow through `POST /documents/ask`.
-- Retain `POST /documents/query` as a retrieval-only endpoint.
+## Key Features
 
-The response-generation agent depends on the availability of the external Gemini API. If generation is unavailable, the API can return a generation-failure status while preserving retrieved evidence. A successful local build or mocked unit test does not guarantee live Gemini API availability.
+### 1. User Authentication
+- User registration and login.
+- Protected access to the application.
+- User-specific document and conversation workflows.
 
-### Frontend
-- React and Vite application.
-- Overview, Knowledge Base, Ask Documents, Retrieval Explorer, and Evaluation sections.
-- Ask Documents integration with the orchestration endpoint.
-- Displays clarification prompts, generated answers when available, generation notices, and retrieved evidence.
-- Voice input using the Web Speech API.
-- Text-to-speech for generated answers.
-- Conversation-aware follow-up questions.
-- Response transparency panel displaying retrieved evidence, source chunks, relevance scores, and citations.
+### 2. Document Management
+- Upload PDF, DOCX, TXT, and CSV documents.
+- Extract and process document content.
+- Maintain document history and uploaded document information.
+- Clear document history through the document management interface.
 
-### Evaluation and testing
-- Retrieval evaluation using prepared sample documents from academic administration and computer networking domains.
-- Unit tests for query understanding, clarification, response generation, orchestration, and text chunking.
-- The current automated test run completed with **35 passing tests**, excluding the separate live Gemini connectivity test. The live connectivity test may require network access and can be delayed by external API retries.
+### 3. Intelligent Document Retrieval
+- Semantic search using Sentence Transformers.
+- Hybrid retrieval combining keyword and vector-based matching.
+- Document chunking and embedding generation.
+- Vector storage and similarity search using Qdrant.
+- Relevance-based retrieval of supporting passages.
 
-## 3. Technology Stack
+### 4. Multi-Agent Query Resolution
+The system uses multiple specialized agents to process user queries:
+
+- **Query Understanding Agent:** Identifies the intent and type of the user's query.
+- **Clarification Agent:** Detects ambiguous queries and requests additional information when required.
+- **Retrieval Agent:** Retrieves relevant document passages.
+- **Response Generation Agent:** Generates answers using retrieved evidence.
+- **Orchestration Agent:** Coordinates the query-processing workflow.
+
+Supported query categories include:
+- Factual
+- Procedural
+- Comparative
+- Ambiguous
+
+### 5. Conversation Memory
+- Maintains conversational context.
+- Supports context-aware follow-up questions.
+- Stores conversation-related information using SQLite.
+
+### 6. Voice Interaction
+- Voice input through the Web Speech API.
+- Speech-to-text support for spoken queries.
+- Text-to-speech functionality for reading responses aloud.
+
+### 7. Retrieval Transparency
+- Displays retrieved document passages.
+- Shows supporting sources for generated responses.
+- Provides retrieval relevance information and response confidence estimates.
+- Helps users understand the evidence behind an answer.
+
+### 8. Analytics and Knowledge Gap Detection
+- Tracks query activity and response outcomes.
+- Records query types, domains, confidence, and resolution information.
+- Provides analytics overview and query-event information.
+- Identifies frequently unanswered or low-confidence query themes.
+
+### 9. Retrieval Evaluation
+- Evaluates document retrieval using prepared evaluation questions.
+- Reports Hit@1, Hit@3, and Hit@5.
+- Supports assessment of retrieval performance across knowledge domains.
+
+## Technology Stack
 
 | Component | Technology |
 |---|---|
-| Programming language | Python |
-| Backend API | FastAPI |
-| API server | Uvicorn |
-| Frontend | React, Vite, JavaScript |
+| Frontend | React 19 |
+| Build Tool | Vite |
 | Styling | Tailwind CSS |
-| PDF extraction | pypdf |
-| DOCX extraction | python-docx |
-| CSV processing | Python `csv` module |
-| Text chunking | Native Python implementation |
-| Embeddings | Sentence Transformers (`all-MiniLM-L6-v2`) |
-| Vector database | Qdrant |
-| LLM response generation | Google Gemini API (`google-genai`) |
-| Testing | pytest |
-| Version control | Git and GitHub |
+| Icons | Lucide React |
+| Backend | Python, FastAPI |
+| Embedding Model | all-MiniLM-L6-v2 |
+| Vector Database | Qdrant |
+| Relational Database | SQLite |
+| AI Response Generation | Google Gemini |
+| Speech Recognition | Web Speech API |
+| Text-to-Speech | Web Speech API |
+| Deployment | Render |
 
-### Proposed or not yet implemented
-The following items may appear in the architecture or future-work documentation but should not be considered completed integrations:
-- PostgreSQL metadata persistence.
-- Docker-based deployment.
-- LangGraph-based orchestration (the current orchestration is implemented as a Python workflow).
+## System Architecture
 
-## 4. System Architecture
-
-The current query workflow is:
-
-1. The user submits a question through the React frontend.
-2. FastAPI receives the request at `POST /documents/ask`.
-3. The Query Understanding Agent normalizes and classifies the question.
-4. If the question is ambiguous or incomplete, the Clarification Agent prepares a clarification response.
-5. Otherwise, the Retrieval Agent calls the knowledge retrieval service.
-6. The Response Generation Agent attempts to produce an answer grounded in the retrieved evidence using Google Gemini.
-7. The Orchestration Agent returns the workflow status, answer or clarification (when applicable), and retrieval evidence to the frontend.
-8. The frontend displays the response and supporting evidence, including a notice if external generation is unavailable.
-
-Document ingestion follows a separate pipeline: upload → extraction → cleaning and chunking → embedding generation → Qdrant indexing.
-
-For the detailed architecture and design decisions, see [M1.2 – System Architecture](documentation/M1.2_System_Architecture.md).
-
-## 5. Repository Structure
+The application follows a frontend-backend architecture with a multi-agent retrieval pipeline.
 
 ```text
-.
-├── backend/
-│   └── app/
-│       ├── agents/
-│       │   ├── clarification_agent.py
-│       │   ├── orchestration_agent.py
-│       │   ├── query_understanding_agent.py
-│       │   ├── response_generation_agent.py
-│       │   └── retrieval_agent.py
-│       ├── routes/
-│       │   └── documents.py
-│       ├── services/
-│       │   ├── document_extractor.py
-│       │   ├── document_processor.py
-│       │   ├── document_service.py
-│       │   ├── embedding_service.py
-│       │   ├── ingestion_service.py
-│       │   ├── qdrant_service.py
-│       │   ├── retrieval_service.py
-│       │   └── text_chunker.py
-│       └── main.py
-├── frontend/
-│   ├── src/
-│   │   └── App.jsx
-│   └── ...
-├── documentation/
-│   ├── M1.1_Research_and_Technical_Understanding.md
-│   ├── M1.2_System_Architecture.md
-│   └── M1.4_Retrieval_and_Accuracy_Evaluation.md
-├── evaluation_samples/
-├── tests/
-│   ├── test_clarification_agent.py
-│   ├── test_gemini_connection.py
-│   ├── test_orchestration_agent.py
-│   ├── test_response_generation_agent.py
-│   └── test_text_chunker.py
-├── requirements.txt
-├── README.md
-└── .gitignore
+                 USER
+                   |
+                   v
+             REACT FRONTEND
+                   |
+                   v
+              FASTAPI BACKEND
+                   |
+                   v
+          QUERY UNDERSTANDING
+                   |
+                   v
+             CLARIFICATION
+                   |
+                   v
+           RETRIEVAL AGENT
+                   |
+          +--------+--------+
+          |                 |
+          v                 v
+     KEYWORD SEARCH    VECTOR SEARCH
+                            |
+                            v
+                         QDRANT
+          |                 |
+          +--------+--------+
+                   |
+                   v
+        RESPONSE GENERATION
+                   |
+                   v
+          EVIDENCE-BASED ANSWER
+                   |
+                   v
+              USER RESPONSE
 ```
 
-Local uploaded files, Qdrant storage, virtual environments, environment files, and generated frontend build output should remain excluded from version control where appropriate.
+SQLite supports application-related data such as conversation memory, analytics, and user information.
 
-## 6. Project Milestones
+## Repository Structure
 
-### Milestone 1 – Foundation and Knowledge Retrieval
-- [x] **M1.1** – Research and Technical Understanding
-- [x] **M1.2** – System Architecture
-- [x] **M1.3** – Knowledge Base Ingestion Module
-- [x] **M1.4** – RAG Retrieval Pipeline and Validation
+```text
+Nexus AI - INFOSYS SPRINGBOARD/
+│
+├── backend/
+│   ├── app/
+│   │   ├── agents/
+│   │   ├── services/
+│   │   ├── routes/
+│   │   └── ...
+│   ├── data/
+│   ├── qdrant_storage/
+│   ├── uploads/
+│   └── ...
+│
+├── frontend/
+│   ├── src/
+│   │   ├── App.jsx
+│   │   ├── Shell.jsx
+│   │   ├── ChatPage.jsx
+│   │   ├── Documents.jsx
+│   │   └── ...
+│   ├── package.json
+│   └── ...
+│
+├── Dockerfile
+├── .gitignore
+└── README.md
+```
 
-### Milestone 2 – Multi-Agent Query Resolution
-- [x] **M2.1** – Query Understanding Agent
-- [x] **M2.2** – Retrieval Agent
-- [x] **M2.3** – Response Generation Agent
-- [x] **M2.4** – Clarification Agent
-- [x] **M2.5** – Multi-Agent Orchestration
+## Project Development Milestones
 
+### Milestone 1 – Foundation and Document Retrieval
+- Established the backend and frontend structure.
+- Implemented document ingestion and text extraction.
+- Integrated the Sentence Transformer embedding model.
+- Configured Qdrant for vector storage.
+- Implemented the initial document retrieval pipeline.
+- Evaluated retrieval performance using prepared questions.
 
-### Milestone 3 – Advanced Query Resolution and User Interaction
+### Milestone 2 – Multi-Agent Query Processing
+- Introduced specialized agents for query understanding, retrieval, clarification, and response generation.
+- Implemented orchestration of the query-processing workflow.
+- Added query classification for factual, procedural, comparative, and ambiguous questions.
+- Improved retrieval and response handling.
 
-- [x] Clarification handling with preservation of the original question and follow-up context.
-- [x] Conversation memory for multi-turn questions and topic changes.
-- [x] Voice input using the Web Speech API.
-- [x] Text-to-speech for generated responses.
-- [x] Response transparency panel with source evidence, relevance scores, and citations.
+### Milestone 3 – Context-Aware Interaction
+- Implemented conversation memory.
+- Added clarification handling for ambiguous queries.
+- Integrated voice input and text-to-speech.
+- Improved structured information retrieval.
+- Added retrieval transparency and supporting evidence display.
 
-M3 features were verified through frontend testing and backend automated tests.
+### Milestone 4 – Analytics and System Improvements
+- Implemented query analytics using SQLite.
+- Added analytics overview and query-event tracking.
+- Introduced knowledge gap detection for unanswered and low-confidence queries.
+- Added domain and query-related analytics.
+- Improved document management and user interaction.
+- Added retrieval evaluation and performance monitoring.
 
-The milestone checklist reflects implementation and local testing. External Gemini response generation remains dependent on live API availability.
+## Retrieval Evaluation
 
-## 7. Retrieval Evaluation
+The retrieval evaluation module measures how effectively the system retrieves relevant document passages for a prepared set of evaluation questions.
 
-Initial retrieval evaluation used two sample documents from academic administration and computer networking domains, containing seven indexed chunks in total, and ten prepared test questions.
+The latest recorded evaluation result was:
 
-| Metric | Correct results | Score |
-|---|---:|---:|
-| Hit@1 | 10/10 | 100% |
-| Hit@3 | 10/10 | 100% |
-| Hit@5 | 10/10 | 100% |
+| Metric | Result |
+|---|---:|
+| Evaluation Questions | 11 |
+| Hit@1 | 100% |
+| Hit@3 | 100% |
+| Hit@5 | 100% |
 
-Domain-wise Hit@1:
-- Academic Administration: 5/5 (100%).
-- Computer Networking: 5/5 (100%).
+The evaluation covered Academic, Networking, and IT Support knowledge domains.
 
-These results apply only to the prepared sample dataset. They do not establish performance on larger or unrelated datasets. The evaluation measures retrieval of expected chunks, not the factual correctness of generated answers.
+**Note:** Hit@K measures whether a relevant result appears within the top K retrieved results. It evaluates retrieval performance on the prepared evaluation dataset and does not independently establish the correctness of every generated answer.
 
-## 8. Installation and Setup
+## Installation and Local Setup
 
 ### Prerequisites
-- Python 3.12 or a compatible Python version supported by the installed dependencies.
-- Node.js and npm.
-- Git.
-- A Google Gemini API key for live answer generation.
 
-### Clone the repository
+- Python 3.10 or later
+- Node.js and npm
+- Git
+
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/dev-with-asmie/Development-of-AI-Based-Knowledge-Retrieval-Platform-with-Query-Resolution-System.git
-cd Development-of-AI-Based-Knowledge-Retrieval-Platform-with-Query-Resolution-System
 ```
 
-### Set up the backend
+Navigate to the project directory:
 
-Create and activate a virtual environment in Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+```bash
+cd "Nexus AI - INFOSYS SPRINGBOARD"
 ```
 
-Install Python dependencies:
+### 2. Backend Setup
 
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+Navigate to the backend directory:
+
+```bash
+cd backend
 ```
 
-Configure the Gemini API key in the local environment file using the environment variable expected by the backend configuration. Do not commit API keys or other secrets.
+Create a virtual environment:
 
-Start the backend:
-
-```powershell
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8001 --reload
+```bash
+python -m venv venv
 ```
 
-The backend is available at `http://127.0.0.1:8001`.
+Activate it on Windows:
 
-Interactive API documentation is available at `http://127.0.0.1:8000/docs`.
+```bash
+venv\Scripts\activate
+```
 
-### Set up the frontend
+Install the dependencies:
 
-Open a second terminal:
+```bash
+pip install -r requirements.txt
+```
 
-```powershell
+### 3. Configure Environment Variables
+
+Create a `.env` file in the appropriate backend configuration location and add the required configuration.
+
+Example:
+
+```env
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+Use your own valid API key. Never commit API keys or other secrets to GitHub.
+
+### 4. Start the Backend
+
+From the backend directory, run:
+
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+Backend API:
+
+```text
+http://127.0.0.1:8001
+```
+
+Interactive API documentation:
+
+```text
+http://127.0.0.1:8001/docs
+```
+
+### 5. Frontend Setup
+
+Open another terminal and navigate to the frontend directory:
+
+```bash
 cd frontend
+```
+
+Install the frontend dependencies:
+
+```bash
 npm install
+```
+
+Start the development server:
+
+```bash
 npm run dev
 ```
 
-Vite prints the local frontend URL in the terminal (normally `http://localhost:5173`).
+Open the local frontend URL displayed by Vite, usually:
 
-To create a production build:
-
-```powershell
-npm run build
+```text
+http://localhost:5173
 ```
 
-## 9. API Endpoints
+## API Overview
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/` | Backend welcome/status message |
-| GET | `/health` | Health check |
-| POST | `/documents/upload` | Upload and validate a document |
-| GET | `/documents/{stored_filename}/extract` | Extract text from an uploaded document |
-| POST | `/documents/{stored_filename}/process` | Process, chunk, embed, and index an uploaded document |
-| POST | `/documents/query` | Retrieval-only query endpoint |
-| POST | `/documents/ask` | Orchestrated query resolution and answer-generation workflow |
+The FastAPI backend provides endpoints for the application's main operations.
 
-See the interactive API documentation at `http://127.0.0.1:8000/docs` for request and response schemas.
+| API Route | Purpose |
+|---|---|
+| `/auth/signup` | User registration |
+| `/auth/login` | User login |
+| `/documents/...` | Document management and processing |
+| `/documents/analytics/overview` | Analytics overview |
+| `/documents/analytics/events` | Query analytics events |
+| `/documents/analytics/knowledge-gaps` | Knowledge gap information |
+| `/documents/evaluation/retrieval` | Retrieval evaluation |
 
-## 10. Running Tests
+For the complete available API routes and request details, refer to the interactive FastAPI documentation at `/docs`.
 
-Run the automated tests from the project root:
+## Database and Storage
 
-```powershell
-python -m pytest -q --ignore=tests/test_gemini_connection.py
+Nexus AI uses different storage mechanisms for different responsibilities.
+
+| Storage | Purpose |
+|---|---|
+| Qdrant | Document embeddings and vector retrieval |
+| SQLite – Conversation Memory | Conversation context |
+| SQLite – Query Analytics | Query events and analytics |
+| SQLite – User Database | User-related information |
+| Upload Directory | Uploaded source documents |
+
+The Qdrant collection used for document retrieval is:
+
+```text
+knowledge_documents
 ```
 
-The live Gemini connectivity test is separate because it calls an external service and may be affected by network availability, API quotas, or service-side delays:
+The embedding model generates 384-dimensional vectors.
 
-```powershell
-python -m pytest -q tests/test_gemini_connection.py
+**Important:** Local Qdrant and SQLite files are part of the application's data storage. Back them up before deleting or resetting application data.
+
+## Testing
+
+The project includes testing and evaluation for important retrieval and query-processing functionality.
+
+The previously recorded automated test baseline was:
+
+```text
+35 tests passed
 ```
 
-## 11. Documentation
+External Gemini API-dependent testing was excluded from that baseline.
 
-- [M1.1 – Research and Technical Understanding](documentation/M1.1_Research_and_Technical_Understanding.md)
-- [M1.2 – System Architecture](documentation/M1.2_System_Architecture.md)
-- [M1.4 – Retrieval and Accuracy Evaluation](documentation/M1.4_Retrieval_and_Accuracy_Evaluation.md)
+Retrieval evaluation is also available through the backend evaluation functionality.
 
-## 12. Project Repository
+Test results should be revalidated after subsequent code or dependency changes.
 
-GitHub: [Development of AI-Based Knowledge Retrieval Platform with Query Resolution System](https://github.com/dev-with-asmie/Development-of-AI-Based-Knowledge-Retrieval-Platform-with-Query-Resolution-System)
+## Deployment
+
+The frontend and backend have been configured as separate Render services.
+
+**Frontend:**
+
+https://nexusai-rdpc.onrender.com/
+
+**Backend:**
+
+https://nexusai-app-i7yf.onrender.com/
+
+The application requires a working backend connection for authentication, document processing, retrieval, and other backend-dependent functionality.
+
+Deployment availability and resource limits depend on the hosting environment.
+
+## Current Scope and Future Enhancements
+
+Potential areas for further development include:
+
+- Improved scalability for larger document collections.
+- More extensive evaluation across different knowledge domains.
+- Enhanced authentication and user-management workflows.
+- Improved retrieval accuracy and response evaluation.
+- Additional document formats.
+- More detailed analytics and visualization.
+- Persistent and scalable cloud storage.
+- Optimization for resource-constrained deployment environments.
+
+## Project Documentation
+
+This project was developed as part of the **Infosys Springboard 7.0 Internship – Batch 5**.
+
+**Project Title:** Development of AI-Based Knowledge Retrieval Platform with Query Resolution System
+
+**Project Code:** M-5-5
+
+**Mentor:** Devender Pratap
+
+## Repository
+
+GitHub:
+
+https://github.com/dev-with-asmie/Development-of-AI-Based-Knowledge-Retrieval-Platform-with-Query-Resolution-System
+
+---
+
+**Nexus AI – Making Document Knowledge Accessible Through Intelligent Retrieval.**
