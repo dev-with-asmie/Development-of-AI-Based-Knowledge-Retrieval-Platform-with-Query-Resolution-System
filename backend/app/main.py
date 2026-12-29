@@ -54,9 +54,3 @@ if _dist.exists():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="site")
 
 
-# Load the embedding model at startup so the first upload or question is not slow
-import threading
-from backend.app.services import embedding_service as _embed
-
-for _loader in [v for v in vars(_embed).values() if callable(v) and hasattr(v, "cache_info")]:
-    threading.Thread(target=_loader, daemon=True).start()
