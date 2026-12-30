@@ -1,99 +1,49 @@
-
-from functools import lru_cache
-import hashlib
-import re
 import math
+import os
 
-# Selected embedding model from M1.1
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+from dotenv import load_dotenv
 
+# Hosted Gemini embeddings: no PyTorch or local model in memory.
+MODEL_NAME = "gemini-embedding-001"
 VECTOR_SIZE = 384
+BATCH_SIZE = 50
 
 
-@lru_cache(maxsize=1)
-def get_embedding_model():
-    """
-    Load the SentenceTransformer model when available.
-    """
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer(MODEL_NAME)
-
-
-def _fallback_embedding(text: str) -> list[float]:
-    """
-    Generate a deterministic 384-dimensional feature-hashing
-    vector using Python's standard library.
-
-    This fallback avoids PyTorch when Windows blocks its DLLs.
-    It is not a replacement for a semantic transformer model.
-    """
-    vector = [0.0] * VECTOR_SIZE
-
-    normalized = text.lower()
-    tokens = re.findall(r"\b\w+\b", normalized)
-
-    features = list(tokens)
-
-    # Add adjacent word pairs to retain some phrase information.
-    features.extend(
-        f"{tokens[i]}_{tokens[i + 1]}"
-        for i in range(len(tokens) - 1)
-    )
-
-    for feature in features:
-        digest = hashlib.blake2b(
-            feature.encode("utf-8"),
-            digest_size=8
-        ).digest()
-
-        number = int.from_bytes(digest, "little")
-
-        index = number % VECTOR_SIZE
-        sign = 1.0 if (number >> 8) & 1 else -1.0
-
-        vector[index] += sign
-
+def _normalize(vector: list[float]) -> list[float]:
     magnitude = math.sqrt(sum(value * value for value in vector))
-
-    if magnitude:
-        vector = [value / magnitude for value in vector]
-
-    return vector
+    return [value / magnitude for value in vector] if magnitude else list(vector)
 
 
 def generate_embeddings(texts: list[str]) -> list[list[float]]:
-    """
-    Generate embeddings using SentenceTransformers.
-
-    If PyTorch cannot load because of a local environment
-    restriction, use deterministic feature hashing instead.
-    """
+    """Generate 384-dimensional embeddings with the Gemini API."""
     if not texts:
         return []
 
     if any(not text.strip() for text in texts):
         raise ValueError("Text list cannot contain empty strings.")
 
+    load_dotenv()
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY is not configured.")
+
+    from google import genai
+    from google.genai import types
+
     try:
-        model = get_embedding_model()
+        client = genai.Client(api_key=api_key, http_options={"timeout": 30000})
+        embeddings = []
 
-        embeddings = model.encode(
-            texts,
-            normalize_embeddings=True,
-            convert_to_numpy=True
-        )
-
-        return embeddings.tolist()
+        for start in range(0, len(texts), BATCH_SIZE):
+            response = client.models.embed_content(
+                model=MODEL_NAME,
+                contents=texts[start:start + BATCH_SIZE],
+                config=types.EmbedContentConfig(output_dimensionality=VECTOR_SIZE),
+            )
+            embeddings.extend(_normalize(item.values) for item in response.embeddings)
 
     except Exception as error:
-        print(
-            "WARNING: SentenceTransformer unavailable. "
-            "Using deterministic fallback embeddings."
-        )
-        print(f"Reason: {error}")
+        raise ValueError(f"Gemini embedding failed: {error}") from error
 
-        return [
-            _fallback_embedding(text)
-            for text in texts
-        ]
+    return embeddings

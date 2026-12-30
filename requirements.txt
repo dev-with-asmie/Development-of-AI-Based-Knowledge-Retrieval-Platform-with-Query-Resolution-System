@@ -3,7 +3,6 @@ uvicorn[standard]
 python-multipart
 pypdf
 python-docx
-sentence-transformers
 qdrant-client
 cryptography
 google-genai
