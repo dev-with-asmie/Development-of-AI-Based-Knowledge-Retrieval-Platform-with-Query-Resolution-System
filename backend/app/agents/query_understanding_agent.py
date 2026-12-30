@@ -1,4 +1,3 @@
-
 import re
 
 
@@ -119,6 +118,11 @@ AMBIGUOUS_PHRASES = {
     "more details",
     "help me",
     "tell me about the issue", 
+    "how does it work",
+    "how does that work",
+    "what is its process",
+    "what is the procedure",
+    "what is the deadline",
 }
 
 
@@ -151,7 +155,9 @@ def classify_query(query: str) -> dict:
         normalized_query
     ).strip()
 
-    if normalized_query in AMBIGUOUS_PHRASES:
+    if normalized_query in AMBIGUOUS_PHRASES or re.match(
+        r"(something|anything) about\b", normalized_query
+    ):
         query_type = "ambiguous"
         confidence = 0.95
         matched_rules = ["vague_follow_up"]
